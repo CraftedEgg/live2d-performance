@@ -1,0 +1,165 @@
+{
+  "v": 1,
+  "note": "手写种子库：冷启动时缓存里至少有这些。也是提示词的 few-shot 例子。每条都遵守 performance_grammar.dart：首尾归零、值域 -1..1、同时主导参数 ≤3、眼睛领先头约 120-180ms、收势比起手慢约 1.5-2 倍。",
+  "seeds": [
+    {
+      "semantic": "reluctant_glance",
+      "intent": "不好意思：视线先移开，再慢慢回来",
+      "shape": {
+        "ms": 1400,
+        "amp": { "ParamEyeBallX": 1, "ParamAngleX": 30, "ParamBrowLY": 1 },
+        "tracks": {
+          "ParamEyeBallX": [[0, 0], [0.15, -0.7], [0.62, -0.65], [1, 0]],
+          "ParamAngleX": [[0, 0], [0.26, -0.3], [0.7, -0.26], [1, 0]],
+          "ParamBrowLY": [[0, 0], [0.2, 0.35], [0.55, 0.3], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "tiny_swallow",
+      "intent": "紧张：咽一下口水，只有嘴和眉动",
+      "shape": {
+        "ms": 700,
+        "amp": { "ParamMouthOpenY": 1, "ParamBrowLY": 1, "ParamBrowRY": 1 },
+        "tracks": {
+          "ParamMouthOpenY": [[0, 0], [0.28, 0.18], [0.52, 0.02], [1, 0]],
+          "ParamBrowLY": [[0, 0], [0.32, 0.22], [1, 0]],
+          "ParamBrowRY": [[0, 0], [0.34, 0.18], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "admit_nod",
+      "intent": "承认：小幅度点一下头，眼皮跟着垂",
+      "shape": {
+        "ms": 1100,
+        "amp": { "ParamAngleY": 30, "ParamEyeLOpen": 1, "ParamEyeROpen": 1 },
+        "tracks": {
+          "ParamAngleY": [[0, 0], [0.2, -0.28], [0.48, -0.08], [1, 0]],
+          "ParamEyeLOpen": [[0, 0], [0.28, -0.25], [0.72, -0.15], [1, 0]],
+          "ParamEyeROpen": [[0, 0], [0.28, -0.25], [0.72, -0.15], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "look_down_ashamed",
+      "intent": "羞愧：低头，视线落下，脸微侧",
+      "shape": {
+        "ms": 1800,
+        "amp": { "ParamAngleY": 30, "ParamAngleZ": 30, "ParamEyeBallY": 1 },
+        "tracks": {
+          "ParamEyeBallY": [[0, 0], [0.18, -0.5], [0.66, -0.45], [1, 0]],
+          "ParamAngleY": [[0, 0], [0.22, -0.35], [0.68, -0.3], [1, 0]],
+          "ParamAngleZ": [[0, 0], [0.3, 0.12], [0.7, 0.1], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "brighten",
+      "intent": "被夸到了：眼睛弯起来，嘴角压不住，头微微抬",
+      "shape": {
+        "ms": 900,
+        "amp": { "ParamEyeSmile": 1, "ParamMouthForm": 1, "ParamAngleY": 30 },
+        "tracks": {
+          "ParamEyeSmile": [[0, 0], [0.22, 0.5], [0.62, 0.4], [1, 0]],
+          "ParamMouthForm": [[0, 0], [0.3, 0.4], [0.66, 0.28], [1, 0]],
+          "ParamAngleY": [[0, 0], [0.26, 0.12], [0.64, 0.1], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "startle",
+      "intent": "轻微一惊：头往后一仰，身体沉一下，嘴张开一点",
+      "shape": {
+        "ms": 600,
+        "amp": { "ParamAngleY": 30, "ParamBodyAngleY": 10, "ParamMouthOpenY": 1 },
+        "tracks": {
+          "ParamAngleY": [[0, 0], [0.12, 0.22], [0.4, 0.05], [1, 0]],
+          "ParamBodyAngleY": [[0, 0], [0.14, -0.3], [0.45, -0.05], [1, 0]],
+          "ParamMouthOpenY": [[0, 0], [0.15, 0.25], [0.5, 0.03], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "think_tilt",
+      "intent": "在想事情：头歪过去停住，眼睛往上飘，一边眉挑起来",
+      "shape": {
+        "ms": 1600,
+        "amp": { "ParamAngleZ": 30, "ParamEyeBallY": 1, "ParamBrowLY": 1 },
+        "tracks": {
+          "ParamEyeBallY": [[0, 0], [0.18, 0.25], [0.66, 0.22], [1, 0]],
+          "ParamAngleZ": [[0, 0], [0.22, 0.42], [0.7, 0.4], [1, 0]],
+          "ParamBrowLY": [[0, 0], [0.3, 0.3], [0.72, 0.25], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "sleepy_droop",
+      "intent": "犯困：眼皮沉下去，头往下坠，嘴微张",
+      "shape": {
+        "ms": 2400,
+        "amp": { "ParamEyeLOpen": 1, "ParamEyeROpen": 1, "ParamAngleY": 30, "ParamMouthOpenY": 1 },
+        "tracks": {
+          "ParamEyeLOpen": [[0, 0], [0.25, -0.45], [0.75, -0.4], [1, 0]],
+          "ParamEyeROpen": [[0, 0], [0.25, -0.45], [0.75, -0.4], [1, 0]],
+          "ParamAngleY": [[0, 0], [0.35, -0.18], [0.75, -0.15], [1, 0]],
+          "ParamMouthOpenY": [[0, 0], [0.45, 0.12], [0.8, 0.08], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "suppress_laugh",
+      "intent": "憋笑：先抿嘴压住，然后没憋住，肩膀抖一下",
+      "shape": {
+        "ms": 1200,
+        "amp": { "ParamMouthForm": 1, "ParamEyeSmile": 1, "ParamBodyAngleZ": 10 },
+        "tracks": {
+          "ParamMouthForm": [[0, 0], [0.2, -0.3], [0.5, 0.25], [1, 0]],
+          "ParamEyeSmile": [[0, 0], [0.35, 0.3], [0.6, 0.5], [1, 0]],
+          "ParamBodyAngleZ": [[0, 0], [0.3, 0.08], [0.7, 0.06], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "apologetic_bow",
+      "intent": "道歉：低头加上身体跟着下去，眉毛往下",
+      "shape": {
+        "ms": 1500,
+        "amp": { "ParamAngleY": 30, "ParamBodyAngleY": 10, "ParamBrowLY": 1, "ParamBrowRY": 1 },
+        "tracks": {
+          "ParamBrowLY": [[0, 0], [0.2, -0.25], [0.7, -0.2], [1, 0]],
+          "ParamBrowRY": [[0, 0], [0.2, -0.25], [0.7, -0.2], [1, 0]],
+          "ParamAngleY": [[0, 0], [0.24, -0.42], [0.68, -0.38], [1, 0]],
+          "ParamBodyAngleY": [[0, 0], [0.32, -0.35], [0.7, -0.3], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "curious_lean",
+      "intent": "好奇：身体往前探，头跟着，眼睛往上看着你",
+      "shape": {
+        "ms": 1300,
+        "amp": { "ParamBodyAngleX": 10, "ParamAngleY": 30, "ParamEyeBallY": 1 },
+        "tracks": {
+          "ParamEyeBallY": [[0, 0], [0.2, 0.2], [0.68, 0.18], [1, 0]],
+          "ParamBodyAngleX": [[0, 0], [0.26, 0.35], [0.7, 0.3], [1, 0]],
+          "ParamAngleY": [[0, 0], [0.3, 0.1], [0.7, 0.08], [1, 0]]
+        }
+      }
+    },
+    {
+      "semantic": "sulk_turn",
+      "intent": "赌气：头别到一边，眉毛压下去，脸侧一点",
+      "shape": {
+        "ms": 1600,
+        "amp": { "ParamAngleX": 30, "ParamAngleZ": 30, "ParamBrowLAngle": 1, "ParamBrowRAngle": 1 },
+        "tracks": {
+          "ParamAngleX": [[0, 0], [0.2, 0.35], [0.72, 0.32], [1, 0]],
+          "ParamAngleZ": [[0, 0], [0.25, -0.15], [0.7, -0.12], [1, 0]],
+          "ParamBrowLAngle": [[0, 0], [0.22, -0.3], [0.75, -0.25], [1, 0]],
+          "ParamBrowRAngle": [[0, 0], [0.22, -0.3], [0.75, -0.25], [1, 0]]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "name": "live2d-performance",
+  "version": "0.1.0",
+  "description": "LLM-directed keyframe performances for Live2D: shape grammar, slew limiting, performance cache, timeline mixer, and a framework-agnostic Cubism Web stage adapter.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./src/index.js",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./cubism-web": {
+      "types": "./types/cubism-web.d.ts",
+      "default": "./src/cubism-web.js"
+    }
+  },
+  "files": [
+    "src",
+    "types",
+    "assets",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "live2d",
+    "cubism",
+    "llm",
+    "vtubber",
+    "animation",
+    "keyframe"
+  ]
+}

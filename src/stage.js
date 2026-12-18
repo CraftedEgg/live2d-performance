@@ -1,0 +1,159 @@
+// 运行时适配器：把 CompanionPerformance 发出来的 performance 命令逐帧变成
+// 加性偏移，交给宿主的 sink 加到 Live2D 参数上。
+//
+// 这一层和框架无关：它只认「beat = {at, ms, tracks}」这个格式，以及一个
+// apply(param, nativeOffset) 回调。DSH Go 的 stage.js、OLV 的 Pixi/Cubism
+// 前端各自接自己的 sink 即可。
+//
+// 偏移是加性的：最终值 = 基础值 + 偏移。基础值（表情、眨眼、口型、物理）
+// 由宿主每帧决定，所以本层必须在宿主写完之后、物理/渲染之前调用。
+
+/**
+ * 在 [t, native] 关键帧上取 t 处的值，smoothstep 插值。
+ * @param {Array<[number, number]>} keys
+ * @param {number} t 0–1
+ */
+export function sampleNative(keys, t) {
+  for (let i = 1; i < keys.length; i++) {
+    if (t <= keys[i][0]) {
+      const [t0, v0] = keys[i - 1];
+      const [t1, v1] = keys[i];
+      const k = t1 - t0 === 0 ? 1 : (t - t0) / (t1 - t0);
+      const smooth = k * k * (3 - 2 * k);
+      return v0 + (v1 - v0) * smooth;
+    }
+  }
+  return keys[keys.length - 1][1];
+}
+
+/**
+ * 把宿主传来的 tracks 清理成可以安全播的格式（只挡 NaN/坏结构）。
+ * 范围、归零、限幅已经在 shape.js / mixer.js 里查过，这里只挡会让参数变成
+ * NaN 的东西。
+ */
+function cleanTracks(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const clean = {};
+  let kept = 0;
+  for (const [param, keys] of Object.entries(raw)) {
+    if (!Array.isArray(keys) || keys.length < 2) continue;
+    const usable = keys.every(
+      (k) => Array.isArray(k) && k.length === 2 && Number.isFinite(k[0]) && Number.isFinite(k[1]),
+    );
+    if (!usable) continue;
+    clean[param] = keys;
+    kept++;
+  }
+  return kept > 0 ? clean : null;
+}
+
+function defaultNow() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+/**
+ * 一帧一帧播放 performance 命令的舞台。
+ */
+export class PerformanceStage {
+  /**
+   * @param {{apply: (param: string, offset: number) => void, now?: () => number}} options
+   */
+  constructor({ apply, now = defaultNow }) {
+    this._apply = apply;
+    this._now = now;
+    /** @type {Array<{startMs:number, ms:number, tracks:Record<string, Array<[number, number]>>}>} */
+    this._beats = [];
+  }
+
+  /** 当前排队的 beat 数（含还没到时间的）。 */
+  get activeCount() {
+    return this._beats.length;
+  }
+
+  /**
+   * 接受一条 performance 命令（CompanionPerformance 的 send 回调直接给这个）。
+   * 新的一次表演会替换掉旧的未播完的 beat。
+   *
+   * @param {{beats?: Array<{at?: number, ms: number, tracks: Record<string, Array<[number, number]>>}>}} message
+   * @param {number} [nowMs]
+   */
+  play(message, nowMs = this._now()) {
+    this._beats = [];
+    if (message === null || typeof message !== 'object' || !Array.isArray(message.beats)) return;
+
+    for (const beat of message.beats) {
+      if (beat === null || typeof beat !== 'object') continue;
+      const ms = Number(beat.ms);
+      if (!Number.isFinite(ms) || ms <= 0) continue;
+      const tracks = cleanTracks(beat.tracks);
+      if (tracks === null) continue;
+      const at = Number(beat.at);
+      const startMs = nowMs + (Number.isFinite(at) && at > 0 ? at : 0);
+      this._beats.push({ startMs, ms, tracks });
+    }
+  }
+
+  /**
+   * 每帧调用一次：把当前帧的偏移加进模型。必须在宿主写完基础参数之后、
+   * 物理/渲染之前调用。
+   *
+   * @param {number} [nowMs]
+   */
+  update(nowMs = this._now()) {
+    const keep = [];
+    for (const beat of this._beats) {
+      if (nowMs < beat.startMs) {
+        keep.push(beat);
+        continue;
+      }
+      const p = (nowMs - beat.startMs) / beat.ms;
+      if (p >= 1) continue;
+      keep.push(beat);
+      for (const [param, keys] of Object.entries(beat.tracks)) {
+        this._apply(param, sampleNative(keys, p));
+      }
+    }
+    this._beats = keep;
+  }
+
+  /** 立刻清空所有未播完的 beat。打断、停止、切角色时调用。 */
+  stop() {
+    this._beats = [];
+  }
+}
+
+/**
+ * 给 Cubism 模型做一个 sink：把标准参数名映射到模型自己的参数 id。
+ *
+ * model 只需要有 `addParameterValueById(id, value)`（Cubism Web 的
+ * CubismModel 就有）。alias 可以是 Map 或普通对象：
+ *   { ParamAngleX: { ids: ['ParamAngleX'], scale: 1 } }
+ * 或 `{ ParamAngleX: [{ id: 'ParamAngleX', scale: 1 }] }`。
+ * 不传 alias 时按同名参数直接加。
+ *
+ * @param {{addParameterValueById: (id: string, value: number) => void}} model
+ * @param {{alias?: Map<string, unknown>|Record<string, unknown>|null}} [options]
+ * @returns {(param: string, offset: number) => void}
+ */
+export function createCubismSink(model, { alias = null } = {}) {
+  return (param, offset) => {
+    const link = alias === null
+      ? undefined
+      : typeof alias.get === 'function'
+        ? alias.get(param)
+        : alias[param];
+    if (link === undefined || link === null) {
+      model.addParameterValueById(param, offset);
+      return;
+    }
+    if (Array.isArray(link)) {
+      for (const entry of link) model.addParameterValueById(entry.id, offset * (entry.scale ?? 1));
+      return;
+    }
+    const ids = Array.isArray(link.ids) ? link.ids : [link.id ?? param];
+    const scale = link.scale ?? 1;
+    for (const id of ids) model.addParameterValueById(id, offset * scale);
+  };
+}
