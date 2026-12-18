@@ -1,0 +1,244 @@
+# live2d-performance
+
+**让大模型给 Live2D 角色「写动作」，而不是从写死的表情表里挑。**
+
+模型在回复里写一个很小的标记（例如 `[表演:reluctant_glance]`，和现有的 `[emotion]` 标记同一个思路）。本地把键变成几秒钟的**加性关键帧轨道**，叠在 Cubism 4 的标准参数上（头/身体角度、眉、眼皮、嘴型），并与宿主已有的表情、口型、眨眼、呼吸、物理混合。每条轨道首尾都归零，所以打断或新节拍重叠时不会跳。
+
+TypeScript 源码，零运行时依赖，编译产物是纯 ESM（`dist/`），浏览器、Node、WebView、Electron 都能跑。
+
+[English](README.md)
+
+![demo](docs/demo.gif)
+
+<sub>录自 Open-LLM-VTuber 的默认模型 `mao_pro`。前两秒是页面现在的样子（待机 + 自带的表达式/动作资源）；之后通过 `PerformanceStage` 播放了四段种子表演，给模型参数叠加偏移。前端 bundle 本身未改。完整清晰版：[`docs/demo.mp4`](docs/demo.mp4)。</sub>
+
+## 它解决什么
+
+| 问题 | 这一层的做法 |
+|---|---|
+| 模型写的动作会抽风 | 闭式解的超速上限（每秒最多变多少原生单位），不合法就自动拉长/压幅到合法。 |
+| 每次都问模型太贵 | 三层缓存：同名回放（0 token）、近义回放（0 token）、近似改写（~80 token），只有真 miss 才从零写（~300 token）。 |
+| 总做同一个动作 | 变体池 + 疲劳 + 可配重复策略（off / limited / eager）。 |
+| 动作和台词对不上 | 可把表演摊到已说出口的台词时长上（上限 1.8 倍），句末补极小的一拍。 |
+| 坏 JSON 把参数写成 NaN | 硬校验逐条丢弃坏轨道（首尾归零、值域、时长、标准参数名）。 |
+| 为什么她没动查不出来 | 每次表演留一条追踪：回放 / 改写 / 生成 / 跳过 + 原因。 |
+
+## 安装
+
+还没有发布到 npm。直接从 GitHub 装，或把 `dist/`（编译好的 ESM + `.d.ts`）拷进项目：
+
+```bash
+npm install github:CraftedEgg/live2d-performance
+```
+
+从源码构建需要 TypeScript 5：
+
+```bash
+npm run build          # tsc -p .
+```
+
+## 最小用法（Cubism Web SDK 宿主）
+
+```js
+import {
+  CompanionPerformance,
+  PerformanceCache,
+  PerformanceStage,
+  createCubismWebSink,
+  createDirector,
+} from 'live2d-performance';
+
+// 1. 舞台：在宿主重算 drawable 之前把偏移加到模型上。
+//    core 是 Cubism Web SDK 的 CubismModel（官方 web 示例 / Open-LLM-VTuber 里是 LAppModel.getModel()）。
+const stage = new PerformanceStage({
+  apply: createCubismWebSink(core),      // 内部按标准参数名解析成 CubismId 句柄
+});
+
+const origUpdate = core.update.bind(core);
+core.update = function () {
+  stage.update(performance.now());       // 先加偏移……
+  return origUpdate();                   // ……再让 Cubism 重算并绘制
+};
+
+// 2. 缓存 + 导演 + 编排。
+const cache = new PerformanceCache();
+
+const director = createDirector({
+  direction: directionPrompt,            // assets/direction.md 的全文
+  complete: async ({ system, user }) => {
+    // 宿主自己的 LLM 调用，返回模型文本
+    return await yourModel({ system, user, maxTokens: 700 });
+  },
+});
+
+const perf = new CompanionPerformance({
+  cache,
+  send: (message) => stage.play(message), // message = {type:'performance', id, beats}
+  director,
+});
+
+// 冷启动灌种子（assets/seeds.json 里 12 条）
+perf.loadSeeds(seedsJson);
+```
+
+> **Cubism Web SDK 的坑。** `CubismModel.addParameterValueById` 只认 `CubismId` 句柄
+> （`getParameterId(i)` 的返回值），传字符串不报错，而是被静默塞进「不存在的参数」桶里。
+> 所以要像上面那样用 `createCubismWebSink(core)`（挂载时按 `getParameterId(i).isEqual(name)`
+> 解析一次句柄），不要直接 `createCubismSink(core)` 传字符串。`createCubismSink` 仍然
+> 保留给参数 id 直接接受字符串的宿主。
+
+### 回复里的标记
+
+模型在回复里写 `[表演:reluctant_glance*0.7]`，宿主解析出来后：
+
+```js
+// 新一轮回复开始：重置每轮导演配额
+perf.beginTurn();
+
+// 每个标记（intensity 默认 1.0；line 是这句台词，用来按台词长度摊开时间）
+await perf.perform('reluctant_glance', { intensity: 0.7, line: '我……其实有一点点在意。' });
+
+// 可选：她还在说、一句台词说完时，补一个跟着节奏的小拍
+perf.microBeat();
+```
+
+`perform()` 返回实际播出的 `PerfVariant`（没播则 `null`）。留着它可以稍后给反馈
+（`perf.settle(variant, { positive: true, context: 'confession' })`）。
+
+## 形状格式（模型输出）
+
+```json
+{"ms":1400,"tracks":{"ParamAngleX":[[0,0],[0.25,-0.32],[0.6,-0.3],[1,0]]}}
+```
+
+- `ms`：120–12000 毫秒
+- `tracks`：标准参数名 → `[归一化时间 0–1, 归一化偏移 -1..1]`，2–12 个关键帧
+- `amp`（可选）：参数名 → 原生满幅偏移，不写就用该参数自己的上限
+
+**硬规则**（不满足则那条轨道被丢弃；一条都不剩整段不播）：
+
+- 每条轨道首尾必须是 0（±0.02），时间首尾贴住 0/1（±0.05）
+- 时间单调不减、值域 -1..1
+- 参数名只能来自 18 个标准参数（`STANDARD_PARAM_NAMES`）：`ParamAngleX/Y/Z`、`ParamEyeLOpen/ROpen`、`ParamEyeBallX/Y`、`ParamBrowLY/RY`、`ParamBrowLAngle/RAngle`、`ParamMouthForm`、`ParamMouthOpenY`、`ParamEyeSmile`、`ParamCheek`、`ParamBodyAngleX/Y/Z`、`ParamBreath`
+
+**软规则**（只诊断、写进追踪，不拒绝）：
+
+- 同一刻明显在动的参数 ≤ 3（峰值 ≥ 该参数上限的 35%）
+- 收势比起手慢（收势/起势 ≥ 1.2；提示词建议 1.45–2）
+- 少于 3 个关键帧是「直上直下」的机械动作
+
+**参数方向**（加性偏移，叠在基础值上）：
+
+- `ParamAngleY` 负值低头、正值抬头
+- `ParamEyeLOpen` / `ParamEyeROpen` 负值闭眼；正值常被上限吃掉
+- `ParamBrowLY` / `ParamBrowRY` 正值抬眉
+- `ParamMouthOpenY` 正值张嘴；`ParamMouthForm` 正值嘴角上扬
+- `ParamBodyAngleX/Y/Z` 上限 ±10
+
+## 缓存
+
+```js
+const json = cache.toJson();                       // 持久化
+const restored = PerformanceCache.fromJson(json);
+```
+
+| 情况 | 动作 | token |
+|---|---|---|
+| 同名语义键 | 回放 | 0 |
+| 词集合 Jaccard ≥ 0.6 | 回放 | 0 |
+| ≥ 0.3 | 把旧曲线交给模型改写 | ~80 |
+| 都没有 | 从零生成 | ~300 |
+
+- 每个语义键最多 6 个变体，按「质量 × 疲劳 × 权重」挑
+- 疲劳：刚用过降到 0.15，24 小时线性恢复
+- 试用期：用够 3 次、负反馈 > 30% 淘汰；转正后：用够 10 次、负反馈 > 35% 淘汰
+- 宏挖掘：`recordSequence(first, second)` + `mineMacros()`，`P(B|A) ≥ 0.45` 且样本 ≥ 12
+
+## 重复抑制（可配）
+
+```js
+const perf = new CompanionPerformance({
+  cache, send, director,
+  repeatPolicy: 'limited',   // 'off' | 'limited' | 'eager'
+});
+```
+
+- `off`：重复也照常回放
+- `limited`（默认）：20 秒内重复时重写一条，每分钟最多 2 次
+- `eager`：20 秒窗口内重复就重写
+
+`perf.repeatPolicy` 随时可改。`beginTurn()` 重置每轮配额：一轮最多 1 次导演调用
+（`CompanionPerformance.maxDirectorCallsPerTurn`），多的记 `skipped (turn cap)`。
+
+## 追踪
+
+```js
+perf.trace   // 最近 32 条 PerformanceTraceEntry
+// [perf] replay  key=reluctant_glance amp=0.60 ms=1400 tracks=3
+// [perf] miss    key=glance_away amp=1.00 ms=2000 tracks=2 (speech 2000ms -> 2000ms)
+// [perf] skipped key=xxx amp=1.00 (no director)
+```
+
+构造时传 `logger: (line) => console.log(line)` 可以把每条打出来。
+
+## 接入宿主
+
+### Open-LLM-VTuber（Cubism Web SDK）
+
+- **挂点**：`LAppModel.update()`（`Open-LLM-VTuber-Web` 的 `src/renderer/WebSDK/src/lappmodel.ts`）
+  最后是 `this._model.update()`。加性偏移必须在基础参数写完、这次调用之前加上——包住
+  CubismModel 的 `update` 即可，上面的演示就是这么录的（在当前 Web 构建上验证，约 50fps）。
+- **宿主每帧已经写好的基础参数**：动作、眨眼、表情、拖拽、呼吸、物理、口型。本层只做加法，
+  不设绝对值。
+- **sink**：用 `createCubismWebSink(coreModel)`，见上面的坑。
+- **典型挂法**：
+
+```js
+const lm = window.getLive2DManager().getModel(0);   // LAppModel
+const core = lm.getModel();                         // CubismModel
+const sink = createCubismWebSink(core);
+/* 挂一个会调 sink 的 PerformanceStage，并让它跑在 core.update() 之前 */
+```
+
+### DSH Go（Flutter + WebView）
+
+DSH Go 的舞台也是 WebView 里的脚本：把 `stage.js` 换成 `PerformanceStage`，喂同样的
+`stage.play(message)` 节拍即可。Dart 侧目前还有一份缓存/导演/编排的参考实现；把这三块
+搬到 WebView，就能和本项目共用这个库。
+
+## 仓库里有什么
+
+| 文件 | 内容 |
+|---|---|
+| `src/grammar.ts` | 标准参数、幅度/速度上限、时长边界、台词估时、重复策略常量、工具函数 |
+| `src/shape.ts` | 形状解析与校验、按强度展开、限速修正、摊开、句末微拍素材、软规则诊断 |
+| `src/cache.ts` | 三层检索、变体池、试用期、疲劳、宏挖掘、JSON 持久化 |
+| `src/mixer.ts` | 时间线编译、重叠混合、采样验证、强度压制 |
+| `src/performance.ts` | 编排：缓存 → 导演 → 修正 → 发送；追踪；重复抑制；每轮配额 |
+| `src/director.ts` | 提示词输入构造、JSON 抽取、回复解析、`createDirector` |
+| `src/stage.ts` | 逐帧加性舞台；`createCubismSink`、`createCubismWebSink` |
+| `src/cubism-web.ts` | `live2d-performance/cubism-web` 入口 |
+| `dist/` | tsc 编译产物（ESM JS + `.d.ts`），运行时入口 |
+| `assets/direction.md` | 给导演模型的系统提示词（形状语法、正负方向、规则） |
+| `assets/seeds.json` | 12 条手写种子表演 |
+
+## 测试
+
+```bash
+node --test
+```
+
+75 个用例，覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台，以及两种 Cubism sink
+（Cubism Web sink 的用例复现了真实 SDK 的句柄解析行为）。
+
+## 边界 / 说明
+
+- 只负责表演层：不含 LLM HTTP 客户端、不含 UI、不含存储。
+- 不绑定任何角色或模型。模型缺的参数会被跳过；可用 `alias` 映射到自定义参数 id。
+- 标准参数名和 Cubism 4 的 `ParamAngleX`、`ParamEyeLOpen` 等一致。
+- 演示用的是 Open-LLM-VTuber 自带的默认模型 `mao_pro`；它的 Live2D 素材有各自的许可，
+  不随本包分发。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。

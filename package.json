@@ -4,6 +4,14 @@
   "description": "LLM-directed keyframe performances for Live2D: shape grammar, slew limiting, performance cache, timeline mixer, and a framework-agnostic Cubism Web stage adapter.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CraftedEgg/live2d-performance.git"
+  },
+  "homepage": "https://github.com/CraftedEgg/live2d-performance#readme",
+  "bugs": {
+    "url": "https://github.com/CraftedEgg/live2d-performance/issues"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -33,9 +41,13 @@
   "keywords": [
     "live2d",
     "cubism",
+    "cubism4",
     "llm",
     "vtubber",
+    "vtuber",
     "animation",
-    "keyframe"
-  ]
+    "keyframe",
+    "motion"
+  ],
+  "sideEffects": false
 }
