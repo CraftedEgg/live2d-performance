@@ -10,7 +10,7 @@
 // 动作，复用做得越狠越像机器人——这是这套方案唯一真正的风险。
 
 import { asFiniteDouble, asInt } from './grammar.js';
-import { parseShape, shapeToJson } from './shape.js';
+import { parseShape, shapeToJson, type PerformanceShape } from './shape.js';
 
 /** 语义键相似度到多少算「同一个动作的另一种说法」，直接回放。 */
 export const replaySimilarity = 0.6;
@@ -38,42 +38,72 @@ export const PerfState = Object.freeze({
   probation: 'probation',
   active: 'active',
   retired: 'retired',
-});
+} as const);
+
+export type PerfStateValue = (typeof PerfState)[keyof typeof PerfState];
+
+export interface PerfVariantInit {
+  id: string;
+  semantic: string;
+  shape: PerformanceShape;
+  state?: PerfStateValue;
+}
 
 /** 一个具体版本的动作。 */
 export class PerfVariant {
-  constructor({ id, semantic, shape, state = PerfState.probation }) {
+  id: string;
+  semantic: string;
+  shape: PerformanceShape;
+  state: PerfStateValue;
+  used = 0;
+  positive = 0;
+  negative = 0;
+  lastUsed: Date | null = null;
+  /** 手工调权，默认 1。 */
+  weight = 1.0;
+
+  constructor({ id, semantic, shape, state = PerfState.probation }: PerfVariantInit) {
     this.id = id;
     this.semantic = semantic;
     this.shape = shape;
     this.state = state;
-    this.used = 0;
-    this.positive = 0;
-    this.negative = 0;
-    /** @type {Date|null} */
-    this.lastUsed = null;
-    /** 手工调权，默认 1。 */
-    this.weight = 1.0;
   }
 }
 
 /** 一个语义键下的全部变体，以及它的使用记录。 */
 export class PerfEntry {
-  constructor(semantic) {
+  semantic: string;
+  variants: PerfVariant[] = [];
+  /** 场景标签的命中次数，例如 confession / apology。 */
+  contexts: Record<string, number> = {};
+  /** 紧接着又做了什么。宏挖掘的原料。 */
+  followers: Record<string, number> = {};
+  /** 这个语义总共被用到几次（跨变体）。 */
+  used = 0;
+
+  constructor(semantic: string) {
     this.semantic = semantic;
-    this.variants = [];
-    /** 场景标签的命中次数，例如 confession / apology。 */
-    this.contexts = {};
-    /** 紧接着又做了什么。宏挖掘的原料。 */
-    this.followers = {};
-    /** 这个语义总共被用到几次（跨变体）。 */
-    this.used = 0;
   }
 }
 
 /** 一条挖出来的搭配建议。 */
 export class PerfMacro {
-  constructor({ first, second, count, confidence }) {
+  first: string;
+  second: string;
+  count: number;
+  confidence: number;
+
+  constructor({
+    first,
+    second,
+    count,
+    confidence,
+  }: {
+    first: string;
+    second: string;
+    count: number;
+    confidence: number;
+  }) {
     this.first = first;
     this.second = second;
     this.count = count;
@@ -83,54 +113,55 @@ export class PerfMacro {
 
 /** 缓存命中：回放，0 token。 */
 export class PerfReplay {
-  constructor(variant, intensity) {
-    this.kind = 'replay';
-    this.variant = variant;
-    this.intensity = intensity;
-  }
+  readonly kind = 'replay' as const;
+  constructor(
+    public variant: PerfVariant,
+    public intensity: number,
+  ) {}
 }
 
 /** 有接近的种子，让模型改写而不是从零写。 */
 export class PerfAdapt {
-  constructor(seed, similarity) {
-    this.kind = 'adapt';
-    this.seed = seed;
-    this.similarity = similarity;
-  }
+  readonly kind = 'adapt' as const;
+  constructor(
+    public seed: PerfVariant | null,
+    public similarity: number,
+  ) {}
 }
 
 /** 什么都没有，得从零生成。 */
 export class PerfMiss {
-  constructor() {
-    this.kind = 'miss';
-  }
+  readonly kind = 'miss' as const;
+}
+
+export type PerfResolution = PerfReplay | PerfAdapt | PerfMiss;
+
+export interface CacheOptions {
+  maxVariantsPerEntry?: number;
+  clock?: () => Date;
 }
 
 export class PerformanceCache {
-  /**
-   * @param {{maxVariantsPerEntry?:number, clock?:()=>Date}} [options]
-   */
-  constructor({ maxVariantsPerEntry = defaultMaxVariants, clock = () => new Date() } = {}) {
+  readonly maxVariantsPerEntry: number;
+  private readonly _clock: () => Date;
+  private readonly _entries = new Map<string, PerfEntry>();
+  private _nextId = 0;
+
+  constructor({ maxVariantsPerEntry = defaultMaxVariants, clock = () => new Date() }: CacheOptions = {}) {
     this.maxVariantsPerEntry = maxVariantsPerEntry;
     this._clock = clock;
-    /** @type {Map<string, PerfEntry>} */
-    this._entries = new Map();
-    this._nextId = 0;
   }
 
-  get entryCount() {
+  get entryCount(): number {
     return this._entries.size;
   }
 
-  get entries() {
+  get entries(): PerfEntry[] {
     return [...this._entries.values()];
   }
 
-  /**
-   * 决定这一句该怎么出动作。
-   * @returns {PerfReplay|PerfAdapt|PerfMiss}
-   */
-  resolve(semantic, intensity) {
+  /** 决定这一句该怎么出动作。 */
+  resolve(semantic: string, intensity: number): PerfResolution {
     const exact = this._entries.get(semantic);
     if (exact !== undefined) {
       const variant = this._pick(exact);
@@ -138,7 +169,7 @@ export class PerformanceCache {
     }
 
     let bestSimilarity = 0.0;
-    let bestEntry = null;
+    let bestEntry: PerfEntry | null = null;
     for (const entry of this._entries.values()) {
       if (entry === exact) continue;
       const similarity = similarityOf(semantic, entry.semantic);
@@ -159,7 +190,7 @@ export class PerformanceCache {
   }
 
   /** 模型生成了一条新动作，入库。返回的变体要交给 record 才会累计使用。 */
-  add(semantic, shape) {
+  add(semantic: string, shape: PerformanceShape): PerfVariant {
     let entry = this._entries.get(semantic);
     if (entry === undefined) {
       entry = new PerfEntry(semantic);
@@ -179,7 +210,7 @@ export class PerformanceCache {
   }
 
   /** 记一次使用结果。positive 为 false 时按负反馈累计，够了就淘汰。 */
-  record(variant, { positive, context = null }) {
+  record(variant: PerfVariant, { positive, context = null }: { positive: boolean; context?: string | null }): void {
     variant.used++;
     variant.lastUsed = this._clock();
     if (positive) {
@@ -200,15 +231,15 @@ export class PerformanceCache {
   }
 
   /** 记一次「做了 first，紧接着又做了 second」。宏挖掘靠这个。 */
-  recordSequence(first, second) {
+  recordSequence(first: string, second: string): void {
     const entry = this._entries.get(first);
     if (entry === undefined) return;
     entry.followers[second] = (entry.followers[second] ?? 0) + 1;
   }
 
   /** 从跟随记录里挖稳定的搭配。挖出来的是候选，合不合成一个宏要人过一眼。 */
-  mineMacros({ minSupport = 12, minConfidence = 0.45 } = {}) {
-    const found = [];
+  mineMacros({ minSupport = 12, minConfidence = 0.45 }: { minSupport?: number; minConfidence?: number } = {}): PerfMacro[] {
+    const found: PerfMacro[] = [];
     for (const entry of this._entries.values()) {
       if (entry.used < minSupport) continue;
       for (const [follower, count] of Object.entries(entry.followers)) {
@@ -223,14 +254,14 @@ export class PerformanceCache {
   }
 
   /** 清掉淘汰掉的变体。没有变体的条目一起清掉。 */
-  prune() {
+  prune(): void {
     for (const entry of [...this._entries.values()]) {
       entry.variants = entry.variants.filter((variant) => variant.state !== PerfState.retired);
       if (entry.variants.length === 0) this._entries.delete(entry.semantic);
     }
   }
 
-  toJson() {
+  toJson(): Record<string, unknown> {
     return {
       v: 1,
       nextId: this._nextId,
@@ -254,44 +285,47 @@ export class PerformanceCache {
   }
 
   /** 读回来。认不出的条目跳过，不整份作废。 */
-  static fromJson(raw, { maxVariantsPerEntry = defaultMaxVariants, clock = () => new Date() } = {}) {
+  static fromJson(raw: unknown, { maxVariantsPerEntry = defaultMaxVariants, clock = () => new Date() }: CacheOptions = {}): PerformanceCache {
     const cache = new PerformanceCache({ maxVariantsPerEntry, clock });
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return cache;
 
-    cache._nextId = asInt(raw.nextId) ?? 0;
+    const obj = raw as Record<string, unknown>;
+    cache._nextId = asInt(obj.nextId) ?? 0;
 
-    const rawEntries = raw.entries;
+    const rawEntries = obj.entries;
     if (!Array.isArray(rawEntries)) return cache;
 
     for (const item of rawEntries) {
       if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
-      const semantic = item.semantic;
+      const entryRaw = item as Record<string, unknown>;
+      const semantic = entryRaw.semantic;
       if (typeof semantic !== 'string' || semantic.length === 0) continue;
 
       const entry = new PerfEntry(semantic);
-      entry.used = asInt(item.used) ?? 0;
-      readCounts(item.contexts, entry.contexts);
-      readCounts(item.followers, entry.followers);
+      entry.used = asInt(entryRaw.used) ?? 0;
+      readCounts(entryRaw.contexts, entry.contexts);
+      readCounts(entryRaw.followers, entry.followers);
 
-      const rawVariants = item.variants;
+      const rawVariants = entryRaw.variants;
       if (Array.isArray(rawVariants)) {
         for (const rawVariant of rawVariants) {
           if (rawVariant === null || typeof rawVariant !== 'object' || Array.isArray(rawVariant)) continue;
-          const shape = parseShape(rawVariant.shape);
+          const variantRaw = rawVariant as Record<string, unknown>;
+          const shape = parseShape(variantRaw.shape);
           if (shape === null) continue;
 
-          const id = rawVariant.id;
+          const id = variantRaw.id;
           const variant = new PerfVariant({
             id: typeof id === 'string' ? id : `${semantic}#${cache._nextId++}`,
             semantic,
             shape,
-            state: parseState(rawVariant.state),
+            state: parseState(variantRaw.state),
           });
-          variant.used = asInt(rawVariant.used) ?? 0;
-          variant.positive = asInt(rawVariant.positive) ?? 0;
-          variant.negative = asInt(rawVariant.negative) ?? 0;
-          variant.weight = asFiniteDouble(rawVariant.weight) ?? 1.0;
-          const lastUsed = rawVariant.lastUsed;
+          variant.used = asInt(variantRaw.used) ?? 0;
+          variant.positive = asInt(variantRaw.positive) ?? 0;
+          variant.negative = asInt(variantRaw.negative) ?? 0;
+          variant.weight = asFiniteDouble(variantRaw.weight) ?? 1.0;
+          const lastUsed = variantRaw.lastUsed;
           if (typeof lastUsed === 'string') {
             const parsed = new Date(lastUsed);
             if (!Number.isNaN(parsed.getTime())) variant.lastUsed = parsed;
@@ -306,9 +340,9 @@ export class PerformanceCache {
     return cache;
   }
 
-  _pick(entry) {
+  private _pick(entry: PerfEntry): PerfVariant | null {
     const now = this._clock();
-    let best = null;
+    let best: PerfVariant | null = null;
     let bestScore = -1.0;
     for (const variant of entry.variants) {
       if (variant.state === PerfState.retired) continue;
@@ -326,7 +360,7 @@ export class PerformanceCache {
    *
    * 疲劳项是防重复的关键：刚用过的降到 0.15，24 小时线性恢复。
    */
-  _score(variant, now) {
+  private _score(variant: PerfVariant, now: Date): number {
     const quality = (variant.positive + 1) / (variant.positive + variant.negative + 2);
     let fatigue = 1.0;
     if (variant.lastUsed !== null) {
@@ -336,7 +370,7 @@ export class PerformanceCache {
     return variant.weight * quality * fatigue;
   }
 
-  _promoteOrRetire(variant) {
+  private _promoteOrRetire(variant: PerfVariant): void {
     const negativeRate = variant.used === 0 ? 0.0 : variant.negative / variant.used;
 
     if (variant.state === PerfState.probation) {
@@ -355,15 +389,15 @@ export class PerformanceCache {
   }
 }
 
-function readCounts(raw, into) {
+function readCounts(raw: unknown, into: Record<string, number>): void {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return;
-  for (const [key, value] of Object.entries(raw)) {
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     const count = asInt(value);
     if (count !== null) into[key] = count;
   }
 }
 
-function parseState(raw) {
+function parseState(raw: unknown): PerfStateValue {
   for (const state of Object.values(PerfState)) {
     if (state === raw) return state;
   }
@@ -371,7 +405,7 @@ function parseState(raw) {
 }
 
 /** 语义键的相似度：词集合的 Jaccard。以后接真 embedding 只换这一个函数。 */
-export function similarityOf(a, b) {
+export function similarityOf(a: string, b: string): number {
   if (a === b) return 1.0;
   const first = wordsOf(a);
   const second = wordsOf(b);
@@ -382,7 +416,7 @@ export function similarityOf(a, b) {
   return intersection / union;
 }
 
-function wordsOf(value) {
+function wordsOf(value: string): Set<string> {
   return new Set(
     String(value ?? '')
       .toLowerCase()

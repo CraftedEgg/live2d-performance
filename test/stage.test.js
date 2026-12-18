@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PerformanceStage, createCubismSink, sampleNative } from '../src/stage.js';
+import { PerformanceStage, createCubismSink, sampleNative } from '../dist/stage.js';
 
 function tracks(v) {
   return { ParamAngleX: [[0, 0], [0.5, v], [1, 0]] };

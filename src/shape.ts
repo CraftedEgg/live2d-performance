@@ -25,45 +25,57 @@ import {
   neutralEpsilon,
   standardParams,
   unitFraction,
+  type ParamName,
 } from './grammar.js';
 
 /** 一个归一化关键帧：时间 0–1，偏移量 -1–1。 */
 export class Keyframe {
-  constructor(t, v) {
-    this.t = t;
-    this.v = v;
-  }
+  constructor(
+    public t: number,
+    public v: number,
+  ) {}
+}
+
+export interface ShapeInit {
+  ms: number;
+  tracks: Record<string, Keyframe[]>;
+  amp: Record<string, number>;
 }
 
 /** 一段表演的形状。 */
 export class PerformanceShape {
-  /**
-   * @param {{ms:number, tracks:Record<string, Keyframe[]>, amp:Record<string, number>}} init
-   */
-  constructor({ ms, tracks, amp }) {
+  ms: number;
+  tracks: Record<string, Keyframe[]>;
+  amp: Record<string, number>;
+
+  constructor({ ms, tracks, amp }: ShapeInit) {
     this.ms = ms;
     this.tracks = tracks;
     this.amp = amp;
   }
 }
 
-/**
- * 解析模型输出或缓存里存的形状。认不出来返回 null。
- * @returns {PerformanceShape|null}
- */
-export function parseShape(raw) {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+/** 原生偏移轨道：`{参数: [[t, 原生偏移量], ...]}`。 */
+export type NativeTracks = Record<string, Array<[number, number]>>;
+
+function isPlainObject(raw: unknown): raw is Record<string, unknown> {
+  return raw !== null && typeof raw === 'object' && !Array.isArray(raw);
+}
+
+/** 解析模型输出或缓存里存的形状。认不出来返回 null。 */
+export function parseShape(raw: unknown): PerformanceShape | null {
+  if (!isPlainObject(raw)) return null;
 
   const ms = asInt(raw.ms);
   if (ms === null || ms < minActionMs || ms > maxActionMs) return null;
 
   const tracksRaw = raw.tracks;
-  if (tracksRaw === null || typeof tracksRaw !== 'object' || Array.isArray(tracksRaw)) return null;
+  if (!isPlainObject(tracksRaw)) return null;
   const ampRaw = raw.amp;
-  const ampMap = ampRaw !== null && typeof ampRaw === 'object' && !Array.isArray(ampRaw) ? ampRaw : null;
+  const ampMap = isPlainObject(ampRaw) ? ampRaw : null;
 
-  const tracks = {};
-  const amp = {};
+  const tracks: Record<string, Keyframe[]> = {};
+  const amp: Record<string, number> = {};
 
   for (const [name, value] of Object.entries(tracksRaw)) {
     // 只认标准参数：模型编出来的名字进不了舞台。
@@ -72,7 +84,7 @@ export function parseShape(raw) {
     const keys = parseKeys(value);
     if (keys === null) continue;
 
-    const amplitude = parseAmp(name, ampMap === null ? undefined : ampMap[name]);
+    const amplitude = parseAmp(name as ParamName, ampMap === null ? undefined : ampMap[name]);
     if (amplitude === null) continue;
 
     tracks[name] = keys;
@@ -83,13 +95,10 @@ export function parseShape(raw) {
   return new PerformanceShape({ ms, tracks, amp });
 }
 
-/**
- * 展开成舞台能播的轨道：`{参数: [[t, 原生偏移量], ...]}`。
- * @returns {Record<string, Array<[number, number]>>}
- */
-export function instantiate(shape, intensity) {
+/** 展开成舞台能播的轨道。 */
+export function instantiate(shape: PerformanceShape, intensity: number): NativeTracks {
   const k = unitFraction(intensity);
-  const out = {};
+  const out: NativeTracks = {};
   for (const [name, keys] of Object.entries(shape.tracks)) {
     out[name] = keys.map((key) => [key.t, key.v * shape.amp[name] * k]);
   }
@@ -101,12 +110,12 @@ export function instantiate(shape, intensity) {
  * 闭式解：一段轨道从 t0 到 t1、偏移 dv 原生单位，要在 dt=(t1-t0)×ms 内完成
  * 且速度不超过 rate，解得 ms ≥ dv×1000/(rate×(t1-t0))。取所有段最大值。
  */
-export function requiredMsForSlew(shape, intensity) {
+export function requiredMsForSlew(shape: PerformanceShape, intensity: number): number {
   const k = unitFraction(intensity);
   let need = minActionMs;
 
   for (const [name, keys] of Object.entries(shape.tracks)) {
-    const rate = maxDeltaPerSecond[name];
+    const rate = maxDeltaPerSecond[name as ParamName];
     if (rate === undefined) continue;
     const amplitude = shape.amp[name] * k;
     if (amplitude <= 0) continue;
@@ -127,22 +136,20 @@ export function requiredMsForSlew(shape, intensity) {
  * 把形状修到「按这个强度播不超速」：先拉长时长，拉满还不行就压幅度。
  * 压幅度比继续拉时长好：一段三秒的缓慢偏头看着发呆，一段短促的小偏头看着正常。
  */
-export function fitToSlew(shape, intensity) {
+export function fitToSlew(shape: PerformanceShape, intensity: number): PerformanceShape {
   const need = requiredMsForSlew(shape, intensity);
   if (need <= shape.ms) return shape;
   if (need <= maxActionMs) {
     return new PerformanceShape({ ms: need, tracks: shape.tracks, amp: shape.amp });
   }
   const shrink = maxActionMs / need;
-  const amp = {};
+  const amp: Record<string, number> = {};
   for (const [name, value] of Object.entries(shape.amp)) amp[name] = value * shrink;
   return new PerformanceShape({ ms: maxActionMs, tracks: shape.tracks, amp });
 }
 
-/**
- * 曲线在 t（0–1）处的偏移量，smoothstep 插值。
- */
-export function sampleTrack(keys, t) {
+/** 曲线在 t（0–1）处的偏移量，smoothstep 插值。 */
+export function sampleTrack(keys: Keyframe[], t: number): number {
   for (let i = 1; i < keys.length; i++) {
     if (t <= keys[i].t) {
       const span = keys[i].t - keys[i - 1].t;
@@ -161,17 +168,17 @@ export function sampleTrack(keys, t) {
  * 都不用重写，首尾仍然贴着 0 和 1。拉长让斜率变小、收幅度让位移变小，两边
  * 都在限幅的安全一侧，所以这个函数不需要再过一次 fitToSlew。
  */
-export function stretchTo(shape, ms) {
+export function stretchTo(shape: PerformanceShape, ms: number): PerformanceShape {
   if (ms <= shape.ms) return shape;
   const soften = 1 / Math.sqrt(ms / shape.ms);
-  const amp = {};
+  const amp: Record<string, number> = {};
   for (const [name, value] of Object.entries(shape.amp)) amp[name] = value * soften;
   return new PerformanceShape({ ms, tracks: shape.tracks, amp });
 }
 
 // ── 句末微拍素材 ──────────────────────────────────────────────────────────
 
-const SPEAKING_TICKS = [
+const SPEAKING_TICKS: unknown[] = [
   // 挑一下眉：说到一半的停顿。
   {
     ms: 620,
@@ -230,7 +237,9 @@ const SPEAKING_TICKS = [
 ];
 
 /** 句末的一小拍：台词还在说、主要动作已经演完时补的那一下。 */
-export const speakingTickShapes = SPEAKING_TICKS.map(parseShape).filter((s) => s !== null);
+export const speakingTickShapes: PerformanceShape[] = SPEAKING_TICKS.map(parseShape).filter(
+  (s): s is PerformanceShape => s !== null,
+);
 
 // ── 软规则诊断 ────────────────────────────────────────────────────────────
 
@@ -246,11 +255,11 @@ export const speakingTickShapes = SPEAKING_TICKS.map(parseShape).filter((s) => s
  * 「收势比起手快」从峰值前最后一个中性帧算到峰值，再从峰值平台末端算到第一次
  * 回到中性。
  *
- * @returns {string[]} 最多两条
+ * @returns 最多两条
  */
-export function performanceWarnings(shape, intensity) {
+export function performanceWarnings(shape: PerformanceShape, intensity: number): string[] {
   const level = unitFraction(intensity);
-  const warnings = [];
+  const warnings: string[] = [];
 
   // 同时明显动的参数：采样整条时间线，取同一刻最多的那一个。
   let mostAtOnce = 0;
@@ -259,7 +268,7 @@ export function performanceWarnings(shape, intensity) {
     const t = s / samples;
     let moving = 0;
     for (const [name, keys] of Object.entries(shape.tracks)) {
-      const ceiling = maxDelta[name];
+      const ceiling = maxDelta[name as ParamName];
       const amp = shape.amp[name];
       if (ceiling === undefined || ceiling <= 0 || amp === undefined) continue;
       const offset = sampleTrack(keys, t) * amp * level;
@@ -308,7 +317,9 @@ export function performanceWarnings(shape, intensity) {
     if (rise > 0 && fall < rise * minRiseReturnRatio) fastReturns++;
   }
   if (fastReturns > 0) {
-    warnings.push(fastReturns === 1 ? 'return faster than rise' : `return faster than rise x${fastReturns}`);
+    warnings.push(
+      fastReturns === 1 ? 'return faster than rise' : `return faster than rise x${fastReturns}`,
+    );
   }
 
   // 两帧直上直下。
@@ -320,19 +331,23 @@ export function performanceWarnings(shape, intensity) {
 }
 
 /** 存缓存用。和 parseShape 认的是同一个格式，往返无损。 */
-export function shapeToJson(shape) {
-  const tracks = {};
+export function shapeToJson(shape: PerformanceShape): {
+  ms: number;
+  tracks: Record<string, Array<[number, number]>>;
+  amp: Record<string, number>;
+} {
+  const tracks: Record<string, Array<[number, number]>> = {};
   for (const [name, keys] of Object.entries(shape.tracks)) {
     tracks[name] = keys.map((key) => [key.t, key.v]);
   }
   return { ms: shape.ms, tracks, amp: { ...shape.amp } };
 }
 
-function parseKeys(raw) {
+function parseKeys(raw: unknown): Keyframe[] | null {
   if (!Array.isArray(raw)) return null;
   if (raw.length < minKeyframes || raw.length > maxKeyframes) return null;
 
-  const keys = [];
+  const keys: Keyframe[] = [];
   let previousT = -1.0;
 
   for (const item of raw) {
@@ -348,12 +363,14 @@ function parseKeys(raw) {
 
   // 首尾贴边。这是「任意两条轨道都能拼」的前提，不是格式洁癖。
   if (keys[0].t > edgeTimeEpsilon || keys[keys.length - 1].t < 1 - edgeTimeEpsilon) return null;
-  if (Math.abs(keys[0].v) > neutralEpsilon || Math.abs(keys[keys.length - 1].v) > neutralEpsilon) return null;
+  if (Math.abs(keys[0].v) > neutralEpsilon || Math.abs(keys[keys.length - 1].v) > neutralEpsilon) {
+    return null;
+  }
 
   return keys;
 }
 
-function parseAmp(name, raw) {
+function parseAmp(name: ParamName, raw: unknown): number | null {
   const ceiling = maxDelta[name];
   if (ceiling === undefined) return null;
   // 没写幅度就按满幅。模型漏一个字段不该让整条轨道作废。

@@ -14,7 +14,7 @@ import {
   shapeToJson,
   speakingTickShapes,
   stretchTo,
-} from '../src/shape.js';
+} from '../dist/shape.js';
 import {
   edgeTimeEpsilon,
   maxActionMs,
@@ -22,7 +22,7 @@ import {
   minActionMs,
   minRiseReturnRatio,
   neutralEpsilon,
-} from '../src/grammar.js';
+} from '../dist/grammar.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const readAsset = (name) => readFileSync(join(here, '..', 'assets', name), 'utf8');

@@ -8,19 +8,25 @@
 // 一次调用约 300 token（改写已有的一条约 80）；命中缓存时一次都不发。
 
 import { unitFraction } from './grammar.js';
-import { PerformanceDirectionFailure } from './performance.js';
-import { parseShape, shapeToJson } from './shape.js';
+import { PerformanceDirectionFailure, type PerformanceDirector } from './performance.js';
+import { parseShape, shapeToJson, type PerformanceShape } from './shape.js';
 
-/**
- * 给模型的输入。台词和上下文一律 untrusted：只当资料。
- *
- * @param {{semantic:string, intensity:number, line?:string|null,
- *          seed?:import('./shape.js').PerformanceShape|null, similarity?:number}} args
- */
-export function buildDirectionInput({ semantic, intensity, line = null, seed = null, similarity = 0 }) {
+/** 给模型的输入。台词和上下文一律 untrusted：只当资料。 */
+export function buildDirectionInput({
+  semantic,
+  intensity,
+  line = null,
+  seed = null,
+  similarity = 0,
+}: {
+  semantic: string;
+  intensity: number;
+  line?: string | null;
+  seed?: PerformanceShape | null;
+  similarity?: number;
+}): string {
   const say = line === null || line === undefined ? null : String(line).trim();
-  /** @type {Record<string, unknown>} */
-  const payload = {
+  const payload: Record<string, unknown> = {
     beat: semantic,
     intensity: unitFraction(intensity).toFixed(2),
   };
@@ -32,18 +38,17 @@ export function buildDirectionInput({ semantic, intensity, line = null, seed = n
   return `<untrusted_line>${JSON.stringify(payload)}</untrusted_line>`;
 }
 
-/**
- * 从文本里抽出第一个 JSON 对象。模型可能把答案包在解释文字或代码围栏里。
- * @returns {Record<string, unknown>|null}
- */
-export function extractFirstJsonObject(text) {
+/** 从文本里抽出第一个 JSON 对象。模型可能把答案包在解释文字或代码围栏里。 */
+export function extractFirstJsonObject(text: string): Record<string, unknown> | null {
   const s = String(text ?? '');
   const start = s.indexOf('{');
   const end = s.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
   try {
-    const decoded = JSON.parse(s.slice(start, end + 1));
-    return decoded !== null && typeof decoded === 'object' && !Array.isArray(decoded) ? decoded : null;
+    const decoded: unknown = JSON.parse(s.slice(start, end + 1));
+    return decoded !== null && typeof decoded === 'object' && !Array.isArray(decoded)
+      ? (decoded as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
@@ -51,9 +56,8 @@ export function extractFirstJsonObject(text) {
 
 /**
  * 把模型回复解析成形状。失败抛 PerformanceDirectionFailure（原因进表演追踪）。
- * @returns {import('./shape.js').PerformanceShape}
  */
-export function parseDirectionResponse(text) {
+export function parseDirectionResponse(text: string): PerformanceShape {
   const answer = extractFirstJsonObject(text);
   if (answer === null) throw new PerformanceDirectionFailure('no json');
   const shape = parseShape(answer);
@@ -61,20 +65,9 @@ export function parseDirectionResponse(text) {
   return shape;
 }
 
-/**
- * 问模型要一段动作。
- *
- * @param {{
- *   complete: (request: {system: string, user: string}) => Promise<string>,
- *   direction: string,
- *   semantic: string,
- *   intensity: number,
- *   line?: string|null,
- *   seed?: import('./shape.js').PerformanceShape|null,
- *   similarity?: number,
- * }} args
- * @returns {Promise<import('./shape.js').PerformanceShape>}
- */
+export type CompleteModel = (request: { system: string; user: string }) => Promise<string>;
+
+/** 问模型要一段动作。 */
 export async function requestPerformance({
   complete,
   direction,
@@ -83,22 +76,28 @@ export async function requestPerformance({
   line = null,
   seed = null,
   similarity = 0,
-}) {
+}: {
+  complete: CompleteModel;
+  direction: string;
+  semantic: string;
+  intensity: number;
+  line?: string | null;
+  seed?: PerformanceShape | null;
+  similarity?: number;
+}): Promise<PerformanceShape> {
   const user = buildDirectionInput({ semantic, intensity, line, seed, similarity });
   const text = await complete({ system: direction, user });
   return parseDirectionResponse(text);
 }
 
-/**
- * 把 requestPerformance 包成 CompanionPerformance 需要的 director。
- *
- * @param {{
- *   complete: (request: {system: string, user: string}) => Promise<string>,
- *   direction: string,
- * }} args
- * @returns {import('./performance.js').PerformanceDirector}
- */
-export function createDirector({ complete, direction }) {
+/** 把 requestPerformance 包成 CompanionPerformance 需要的 director。 */
+export function createDirector({
+  complete,
+  direction,
+}: {
+  complete: CompleteModel;
+  direction: string;
+}): PerformanceDirector {
   return async ({ semantic, intensity, seed, similarity, line }) =>
     requestPerformance({
       complete,

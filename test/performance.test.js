@@ -4,10 +4,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-import { CompanionPerformance, PerformanceOutcome } from '../src/performance.js';
-import { PerformanceCache } from '../src/cache.js';
-import { PerfRepeatPolicy, maxSpeechStretch, repeatRewritePerMinute, repeatWindowMs } from '../src/grammar.js';
-import { parseShape } from '../src/shape.js';
+import { CompanionPerformance, PerformanceOutcome } from '../dist/performance.js';
+import { PerformanceCache } from '../dist/cache.js';
+import { PerfRepeatPolicy, maxSpeechStretch, repeatRewritePerMinute, repeatWindowMs } from '../dist/grammar.js';
+import { parseShape } from '../dist/shape.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const readAsset = (name) => readFileSync(join(here, '..', 'assets', name), 'utf8');
@@ -95,7 +95,7 @@ test('perform: blank key records nothing', async () => {
 });
 
 test('director failure reason lands in trace', async () => {
-  const { PerformanceDirectionFailure } = await import('../src/performance.js');
+  const { PerformanceDirectionFailure } = await import('../dist/performance.js');
   const { perf } = build({
     director: async () => {
       throw new PerformanceDirectionFailure('shape rejected');
@@ -268,7 +268,7 @@ test('trace line format', async () => {
 });
 
 test('performTimeline sends fitted beats and traces', async () => {
-  const { PerformanceBeat } = await import('../src/mixer.js');
+  const { PerformanceBeat } = await import('../dist/mixer.js');
   const sent = [];
   const perf = new CompanionPerformance({ cache: new PerformanceCache(), send: (m) => sent.push(m), nowMs: () => 1000 });
   perf.performTimeline('macro-1', [

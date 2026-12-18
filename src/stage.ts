@@ -8,12 +8,26 @@
 // 偏移是加性的：最终值 = 基础值 + 偏移。基础值（表情、眨眼、口型、物理）
 // 由宿主每帧决定，所以本层必须在宿主写完之后、物理/渲染之前调用。
 
+/** [t, native] 关键帧。 */
+export type NativeKey = [number, number];
+
+/** 清理过的 tracks：只含可用轨道。 */
+export type CleanTracks = Record<string, NativeKey[]>;
+
+export interface StageBeatInput {
+  at?: number;
+  ms?: number;
+  tracks?: unknown;
+}
+
+export interface StageMessageInput {
+  beats?: StageBeatInput[];
+}
+
 /**
  * 在 [t, native] 关键帧上取 t 处的值，smoothstep 插值。
- * @param {Array<[number, number]>} keys
- * @param {number} t 0–1
  */
-export function sampleNative(keys, t) {
+export function sampleNative(keys: NativeKey[], t: number): number {
   for (let i = 1; i < keys.length; i++) {
     if (t <= keys[i][0]) {
       const [t0, v0] = keys[i - 1];
@@ -28,58 +42,65 @@ export function sampleNative(keys, t) {
 
 /**
  * 把宿主传来的 tracks 清理成可以安全播的格式（只挡 NaN/坏结构）。
- * 范围、归零、限幅已经在 shape.js / mixer.js 里查过，这里只挡会让参数变成
+ * 范围、归零、限幅已经在 shape.ts / mixer.ts 里查过，这里只挡会让参数变成
  * NaN 的东西。
  */
-function cleanTracks(raw) {
+function cleanTracks(raw: unknown): CleanTracks | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const clean = {};
+  const clean: CleanTracks = {};
   let kept = 0;
-  for (const [param, keys] of Object.entries(raw)) {
+  for (const [param, keys] of Object.entries(raw as Record<string, unknown>)) {
     if (!Array.isArray(keys) || keys.length < 2) continue;
     const usable = keys.every(
-      (k) => Array.isArray(k) && k.length === 2 && Number.isFinite(k[0]) && Number.isFinite(k[1]),
+      (k): k is NativeKey =>
+        Array.isArray(k) && k.length === 2 && Number.isFinite(k[0]) && Number.isFinite(k[1]),
     );
     if (!usable) continue;
-    clean[param] = keys;
+    clean[param] = keys as NativeKey[];
     kept++;
   }
   return kept > 0 ? clean : null;
 }
 
-function defaultNow() {
-  return typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
+function defaultNow(): number {
+  const g = globalThis as { performance?: { now?: () => number } };
+  return g.performance !== undefined && typeof g.performance.now === 'function'
+    ? g.performance.now()
     : Date.now();
 }
 
-/**
- * 一帧一帧播放 performance 命令的舞台。
- */
+interface ActiveBeat {
+  startMs: number;
+  ms: number;
+  tracks: CleanTracks;
+}
+
+export interface PerformanceStageOptions {
+  apply: (param: string, offset: number) => void;
+  now?: () => number;
+}
+
+/** 一帧一帧播放 performance 命令的舞台。 */
 export class PerformanceStage {
-  /**
-   * @param {{apply: (param: string, offset: number) => void, now?: () => number}} options
-   */
-  constructor({ apply, now = defaultNow }) {
+  private readonly _apply: (param: string, offset: number) => void;
+  private readonly _now: () => number;
+  private _beats: ActiveBeat[] = [];
+
+  constructor({ apply, now = defaultNow }: PerformanceStageOptions) {
     this._apply = apply;
     this._now = now;
-    /** @type {Array<{startMs:number, ms:number, tracks:Record<string, Array<[number, number]>>}>} */
-    this._beats = [];
   }
 
   /** 当前排队的 beat 数（含还没到时间的）。 */
-  get activeCount() {
+  get activeCount(): number {
     return this._beats.length;
   }
 
   /**
    * 接受一条 performance 命令（CompanionPerformance 的 send 回调直接给这个）。
    * 新的一次表演会替换掉旧的未播完的 beat。
-   *
-   * @param {{beats?: Array<{at?: number, ms: number, tracks: Record<string, Array<[number, number]>>}>}} message
-   * @param {number} [nowMs]
    */
-  play(message, nowMs = this._now()) {
+  play(message: StageMessageInput | null | undefined, nowMs: number = this._now()): void {
     this._beats = [];
     if (message === null || typeof message !== 'object' || !Array.isArray(message.beats)) return;
 
@@ -98,11 +119,9 @@ export class PerformanceStage {
   /**
    * 每帧调用一次：把当前帧的偏移加进模型。必须在宿主写完基础参数之后、
    * 物理/渲染之前调用。
-   *
-   * @param {number} [nowMs]
    */
-  update(nowMs = this._now()) {
-    const keep = [];
+  update(nowMs: number = this._now()): void {
+    const keep: ActiveBeat[] = [];
     for (const beat of this._beats) {
       if (nowMs < beat.startMs) {
         keep.push(beat);
@@ -119,37 +138,49 @@ export class PerformanceStage {
   }
 
   /** 立刻清空所有未播完的 beat。打断、停止、切角色时调用。 */
-  stop() {
+  stop(): void {
     this._beats = [];
   }
 }
 
+export interface CubismModelLike {
+  addParameterValueById(id: string, value: number): void;
+}
+
+export interface AliasEntry {
+  ids?: string[];
+  id?: string;
+  scale?: number;
+}
+
+export type AliasMap = Map<string, AliasEntry | AliasEntry[]> | Record<string, AliasEntry | AliasEntry[]>;
+
 /**
  * 给 Cubism 模型做一个 sink：把标准参数名映射到模型自己的参数 id。
  *
- * model 只需要有 `addParameterValueById(id, value)`（Cubism Web 的
- * CubismModel 就有）。alias 可以是 Map 或普通对象：
+ * model 只需要有 addParameterValueById(id, value)（Cubism Web 的 CubismModel
+ * 就有）。alias 可以是 Map 或普通对象：
  *   { ParamAngleX: { ids: ['ParamAngleX'], scale: 1 } }
- * 或 `{ ParamAngleX: [{ id: 'ParamAngleX', scale: 1 }] }`。
+ * 或 { ParamAngleX: [{ id: 'ParamAngleX', scale: 1 }] }。
  * 不传 alias 时按同名参数直接加。
- *
- * @param {{addParameterValueById: (id: string, value: number) => void}} model
- * @param {{alias?: Map<string, unknown>|Record<string, unknown>|null}} [options]
- * @returns {(param: string, offset: number) => void}
  */
-export function createCubismSink(model, { alias = null } = {}) {
+export function createCubismSink(
+  model: CubismModelLike,
+  { alias = null }: { alias?: AliasMap | null } = {},
+): (param: string, offset: number) => void {
   return (param, offset) => {
-    const link = alias === null
-      ? undefined
-      : typeof alias.get === 'function'
-        ? alias.get(param)
-        : alias[param];
+    const link =
+      alias === null
+        ? undefined
+        : alias instanceof Map
+          ? alias.get(param)
+          : (alias as Record<string, AliasEntry | AliasEntry[] | undefined>)[param];
     if (link === undefined || link === null) {
       model.addParameterValueById(param, offset);
       return;
     }
     if (Array.isArray(link)) {
-      for (const entry of link) model.addParameterValueById(entry.id, offset * (entry.scale ?? 1));
+      for (const entry of link) model.addParameterValueById(entry.id ?? param, offset * (entry.scale ?? 1));
       return;
     }
     const ids = Array.isArray(link.ids) ? link.ids : [link.id ?? param];

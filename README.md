@@ -4,7 +4,7 @@
 
 模型输出一个带时间轴的 JSON（关键帧轨道），本地负责校验、限速、缓存、混合，最后逐帧把偏移加到 Cubism 参数上。它不是逐帧问模型，也不是让模型碰骨骼——模型只当「导演」，写它想让她怎么动。
 
-零依赖，纯 ESM JavaScript，浏览器、Node、WebView、Electron 都能跑。
+TypeScript 源码，零依赖，编译产物是纯 ESM JavaScript（`dist/`），浏览器、Node、WebView、Electron 都能跑。
 
 ## 它解决什么
 
@@ -21,7 +21,19 @@
 npm install live2d-performance
 ```
 
-或者直接把 `src/` 拷进项目（零依赖，没有构建步骤）。
+或者直接把 `dist/`（编译好的 ESM JS + `.d.ts`）拷进项目。从源码构建：
+
+```bash
+npm run build          # tsc -p .
+```
+
+本机没有 npm，但机器上有现成的 TypeScript 编译器，可以这样跑：
+
+```powershell
+node "F:\blockbench-mcp\node_modules\typescript\lib\tsc.js" -p .
+```
+
+（或 `D:\mc-gui-crafter\node_modules\typescript\lib\tsc.js`，TypeScript 6.0.3）
 
 ## 最小用法
 
@@ -216,17 +228,17 @@ perf.trace   // 最近 32 条 PerformanceTraceEntry
 
 | 文件 | 内容 |
 |---|---|
-| `src/grammar.js` | 标准参数、幅度上限、速度上限、时长边界、台词估时、重复策略常量、工具函数 |
-| `src/shape.js` | 形状解析与校验、按强度展开、限速修正、摊开、句末微拍素材、软规则诊断 |
-| `src/cache.js` | 三层检索、变体池、试用期、疲劳、宏挖掘、JSON 持久化 |
-| `src/mixer.js` | 时间线编译、重叠混合、采样验证、强度压制 |
-| `src/performance.js` | 编排：缓存 → 导演 → 修正 → 发送；追踪；重复抑制；每轮配额 |
-| `src/director.js` | 输入构造、JSON 抽取、回复解析、`createDirector` |
-| `src/stage.js` | 舞台：逐帧播放加性轨道；`createCubismSink` |
-| `src/cubism-web.js` | `live2d-performance/cubism-web` 入口 |
+| `src/grammar.ts` | 标准参数、幅度上限、速度上限、时长边界、台词估时、重复策略常量、工具函数 |
+| `src/shape.ts` | 形状解析与校验、按强度展开、限速修正、摊开、句末微拍素材、软规则诊断 |
+| `src/cache.ts` | 三层检索、变体池、试用期、疲劳、宏挖掘、JSON 持久化 |
+| `src/mixer.ts` | 时间线编译、重叠混合、采样验证、强度压制 |
+| `src/performance.ts` | 编排：缓存 → 导演 → 修正 → 发送；追踪；重复抑制；每轮配额 |
+| `src/director.ts` | 输入构造、JSON 抽取、回复解析、`createDirector` |
+| `src/stage.ts` | 舞台：逐帧播放加性轨道；`createCubismSink` |
+| `src/cubism-web.ts` | `live2d-performance/cubism-web` 入口 |
+| `dist/` | tsc 编译产物（ESM JS + `.d.ts`），运行时入口 |
 | `assets/direction.md` | 给模型的编排提示词 |
 | `assets/seeds.json` | 12 条手写种子动作 |
-| `types/index.d.ts` | 类型声明 |
 
 ## 测试
 
@@ -234,7 +246,7 @@ perf.trace   // 最近 32 条 PerformanceTraceEntry
 node --test "test/*.test.js"
 ```
 
-73 个用例，覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台与 Cubism sink。
+73 个用例（`node --test`，测试跑的是 `dist/`），覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台与 Cubism sink。
 
 ## 许可
 

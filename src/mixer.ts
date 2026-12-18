@@ -8,20 +8,35 @@
 // 点头收势还没结束眼神已经回来了。轨道首尾归零保证了叠加不会跳，但没保证
 // 叠加速度不超限——所以要在编译期采样验证。
 
-import { maxDelta, maxDeltaPerSecond, unitFraction } from './grammar.js';
-import { sampleTrack } from './shape.js';
+import { maxDelta, maxDeltaPerSecond, unitFraction, type ParamName } from './grammar.js';
+import { sampleTrack, type PerformanceShape } from './shape.js';
 
 /** 时间线上的一条动作。 */
 export class PerformanceBeat {
-  constructor({ semantic, shape, atMs, intensity = 1.0 }) {
+  semantic: string;
+  shape: PerformanceShape;
+  /** 相对整段起点的时间，毫秒。 */
+  atMs: number;
+  intensity: number;
+
+  constructor({
+    semantic,
+    shape,
+    atMs,
+    intensity = 1.0,
+  }: {
+    semantic: string;
+    shape: PerformanceShape;
+    atMs: number;
+    intensity?: number;
+  }) {
     this.semantic = semantic;
     this.shape = shape;
-    /** 相对整段起点的时间，毫秒。 */
     this.atMs = atMs;
     this.intensity = intensity;
   }
 
-  scaled(factor) {
+  scaled(factor: number): PerformanceBeat {
     return new PerformanceBeat({
       semantic: this.semantic,
       shape: this.shape,
@@ -33,13 +48,16 @@ export class PerformanceBeat {
 
 /** 编译好的整段表演。 */
 export class PerformanceTimeline {
-  constructor({ beats, durationMs }) {
-    /** 按 atMs 升序。 */
+  /** 按 atMs 升序。 */
+  beats: PerformanceBeat[];
+  durationMs: number;
+
+  constructor({ beats, durationMs }: { beats: PerformanceBeat[]; durationMs: number }) {
     this.beats = beats;
     this.durationMs = durationMs;
   }
 
-  scaled(factor) {
+  scaled(factor: number): PerformanceTimeline {
     return new PerformanceTimeline({
       beats: this.beats.map((beat) => beat.scaled(factor)),
       durationMs: this.durationMs,
@@ -49,18 +67,23 @@ export class PerformanceTimeline {
 
 /** 一处超速。 */
 export class PerfSlewViolation {
-  constructor({ param, atMs, rate, limit }) {
+  param: string;
+  atMs: number;
+  /** 采样到的速度，原生单位/秒。 */
+  rate: number;
+  /** 这个参数允许的上限。 */
+  limit: number;
+
+  constructor({ param, atMs, rate, limit }: { param: string; atMs: number; rate: number; limit: number }) {
     this.param = param;
     this.atMs = atMs;
-    /** 采样到的速度，原生单位/秒。 */
     this.rate = rate;
-    /** 这个参数允许的上限。 */
     this.limit = limit;
   }
 }
 
 /** 排好时间轴。空输入返回 null。 */
-export function compileTimeline(beats) {
+export function compileTimeline(beats: PerformanceBeat[]): PerformanceTimeline | null {
   const live = beats
     .filter((beat) => Object.keys(beat.shape.tracks).length > 0)
     .sort((a, b) => a.atMs - b.atMs);
@@ -75,8 +98,8 @@ export function compileTimeline(beats) {
 }
 
 /** 原生单位下的合计，未夹范围。给测试和验证用。 */
-export function mixAt(timeline, tMs) {
-  const sum = {};
+export function mixAt(timeline: PerformanceTimeline, tMs: number): Record<string, number> {
+  const sum: Record<string, number> = {};
   for (const beat of timeline.beats) {
     const local = tMs - beat.atMs;
     if (local < 0 || local > beat.shape.ms) continue;
@@ -91,10 +114,10 @@ export function mixAt(timeline, tMs) {
 }
 
 /** 原生单位下的合计，已夹到单参数的幅度上限。 */
-export function mixAtNative(timeline, tMs) {
-  const clamped = {};
+export function mixAtNative(timeline: PerformanceTimeline, tMs: number): Record<string, number> {
+  const clamped: Record<string, number> = {};
   for (const [name, value] of Object.entries(mixAt(timeline, tMs))) {
-    const ceiling = maxDelta[name] ?? 0;
+    const ceiling = maxDelta[name as ParamName] ?? 0;
     clamped[name] = Math.min(ceiling, Math.max(-ceiling, value));
   }
   return clamped;
@@ -106,15 +129,18 @@ export function mixAtNative(timeline, tMs) {
  * 单条轨道各自合法不等于叠起来合法：两条同向的曲线在同一窗口相加，合成斜率
  * 可能是单条的两倍。这个检查只在编译期跑一次，不占每帧预算。
  */
-export function timelineSlewViolations(timeline, { stepMs = 8 } = {}) {
-  const violations = [];
-  const params = new Set();
+export function timelineSlewViolations(
+  timeline: PerformanceTimeline,
+  { stepMs = 8 }: { stepMs?: number } = {},
+): PerfSlewViolation[] {
+  const violations: PerfSlewViolation[] = [];
+  const params = new Set<string>();
   for (const beat of timeline.beats) {
     for (const name of Object.keys(beat.shape.tracks)) params.add(name);
   }
 
   for (const param of params) {
-    const limit = maxDeltaPerSecond[param];
+    const limit = maxDeltaPerSecond[param as ParamName];
     if (limit === undefined) continue;
 
     let previous = paramAt(timeline, param, 0);
@@ -148,7 +174,7 @@ export function timelineSlewViolations(timeline, { stepMs = 8 } = {}) {
  * 只做一遍：合成速度对强度是线性的，所以按最严的那一处比例一次压到位就够，
  * 多留 8% 余量抵消采样误差。
  */
-export function fitTimelineSlew(timeline) {
+export function fitTimelineSlew(timeline: PerformanceTimeline): PerformanceTimeline | null {
   const violations = timelineSlewViolations(timeline);
   if (violations.length === 0) return timeline;
 
@@ -162,7 +188,7 @@ export function fitTimelineSlew(timeline) {
   return timelineSlewViolations(fitted).length === 0 ? fitted : null;
 }
 
-function paramAt(timeline, param, tMs) {
+function paramAt(timeline: PerformanceTimeline, param: string, tMs: number): number {
   let sum = 0.0;
   for (const beat of timeline.beats) {
     const keys = beat.shape.tracks[param];

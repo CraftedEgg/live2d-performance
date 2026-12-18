@@ -7,9 +7,9 @@ import {
   extractFirstJsonObject,
   parseDirectionResponse,
   requestPerformance,
-} from '../src/director.js';
-import { PerformanceDirectionFailure } from '../src/performance.js';
-import { parseShape, shapeToJson } from '../src/shape.js';
+} from '../dist/director.js';
+import { PerformanceDirectionFailure } from '../dist/performance.js';
+import { parseShape, shapeToJson } from '../dist/shape.js';
 
 const validShape = {
   ms: 1400,

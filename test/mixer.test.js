@@ -8,8 +8,8 @@ import {
   mixAt,
   mixAtNative,
   timelineSlewViolations,
-} from '../src/mixer.js';
-import { parseShape } from '../src/shape.js';
+} from '../dist/mixer.js';
+import { parseShape } from '../dist/shape.js';
 
 function shape(ms, v) {
   return parseShape({
