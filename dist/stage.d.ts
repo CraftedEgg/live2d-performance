@@ -60,3 +60,28 @@ export type AliasMap = Map<string, AliasEntry | AliasEntry[]> | Record<string, A
 export declare function createCubismSink(model: CubismModelLike, { alias }?: {
     alias?: AliasMap | null;
 }): (param: string, offset: number) => void;
+/**
+ * 一个 Cubism Web SDK 的 CubismId 句柄长这样（只有 isEqual 是稳定的）。
+ * `id.isEqual('ParamAngleX')` 等价于比较字符串。
+ */
+export interface CubismWebIdLike {
+    isEqual(other: string): boolean;
+}
+/** Cubism Web SDK 的 CubismModel 里我们用的那几个方法。 */
+export interface CubismWebModelLike {
+    getParameterCount(): number;
+    getParameterId(index: number): CubismWebIdLike | null | undefined;
+    addParameterValueById(id: unknown, value: number, weight?: number): void;
+}
+/**
+ * 给 Cubism Web SDK 的 CubismModel 做 sink。
+ *
+ * 和 `createCubismSink` 的区别：Cubism Web 的 `addParameterValueById` 只认
+ * `getParameterId(i)` 给的 CubismId 句柄，传字符串不会报错，而是被塞进
+ * 「不存在的参数」桶里（对渲染毫无影响，极难查）。这里在挂载时按
+ * `getParameterId(i).isEqual(name)` 把标准参数名（以及 alias 里提到的 id）
+ * 一次性解析成句柄，所以调用方照常写 `ParamAngleX` 就行。
+ */
+export declare function createCubismWebSink(model: CubismWebModelLike, { alias }?: {
+    alias?: AliasMap | null;
+}): (param: string, offset: number) => void;

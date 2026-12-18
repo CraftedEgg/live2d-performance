@@ -2,11 +2,13 @@
 // 加性偏移，交给宿主的 sink 加到 Live2D 参数上。
 //
 // 这一层和框架无关：它只认「beat = {at, ms, tracks}」这个格式，以及一个
-// apply(param, nativeOffset) 回调。DSH Go 的 stage.js、OLV 的 Pixi/Cubism
+// apply(param, nativeOffset) 回调。DSH Go 的 stage.js、OLV 的 Cubism Web
 // 前端各自接自己的 sink 即可。
 //
 // 偏移是加性的：最终值 = 基础值 + 偏移。基础值（表情、眨眼、口型、物理）
-// 由宿主每帧决定，所以本层必须在宿主写完之后、物理/渲染之前调用。
+// 由宿主每帧决定，所以本层必须在宿主写完之后、渲染之前调用。
+
+import { STANDARD_PARAM_NAMES } from './grammar.js';
 
 /** [t, native] 关键帧。 */
 export type NativeKey = [number, number];
@@ -187,4 +189,61 @@ export function createCubismSink(
     const scale = link.scale ?? 1;
     for (const id of ids) model.addParameterValueById(id, offset * scale);
   };
+}
+
+/**
+ * 一个 Cubism Web SDK 的 CubismId 句柄长这样（只有 isEqual 是稳定的）。
+ * `id.isEqual('ParamAngleX')` 等价于比较字符串。
+ */
+export interface CubismWebIdLike {
+  isEqual(other: string): boolean;
+}
+
+/** Cubism Web SDK 的 CubismModel 里我们用的那几个方法。 */
+export interface CubismWebModelLike {
+  getParameterCount(): number;
+  getParameterId(index: number): CubismWebIdLike | null | undefined;
+  addParameterValueById(id: unknown, value: number, weight?: number): void;
+}
+
+/**
+ * 给 Cubism Web SDK 的 CubismModel 做 sink。
+ *
+ * 和 `createCubismSink` 的区别：Cubism Web 的 `addParameterValueById` 只认
+ * `getParameterId(i)` 给的 CubismId 句柄，传字符串不会报错，而是被塞进
+ * 「不存在的参数」桶里（对渲染毫无影响，极难查）。这里在挂载时按
+ * `getParameterId(i).isEqual(name)` 把标准参数名（以及 alias 里提到的 id）
+ * 一次性解析成句柄，所以调用方照常写 `ParamAngleX` 就行。
+ */
+export function createCubismWebSink(
+  model: CubismWebModelLike,
+  { alias = null }: { alias?: AliasMap | null } = {},
+): (param: string, offset: number) => void {
+  const wanted = new Set<string>(STANDARD_PARAM_NAMES);
+  const collect = (entry: AliasEntry) => {
+    if (entry.id) wanted.add(entry.id);
+    if (Array.isArray(entry.ids)) for (const id of entry.ids) wanted.add(id);
+  };
+  if (alias !== null && alias !== undefined) {
+    const links = alias instanceof Map ? [...alias.values()] : Object.values(alias);
+    for (const link of links) {
+      if (link === null || link === undefined) continue;
+      if (Array.isArray(link)) link.forEach(collect);
+      else collect(link);
+    }
+  }
+  const handles = new Map<string, unknown>();
+  const count = model.getParameterCount();
+  for (let i = 0; i < count; i++) {
+    const id = model.getParameterId(i);
+    if (id === null || id === undefined) continue;
+    for (const name of wanted) if (id.isEqual(name)) handles.set(name, id);
+  }
+  const applying: CubismModelLike = {
+    addParameterValueById: (name: string, value: number) => {
+      const id = handles.get(name);
+      if (id !== undefined) model.addParameterValueById(id, value);
+    },
+  };
+  return createCubismSink(applying, { alias });
 }

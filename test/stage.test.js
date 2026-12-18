@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { PerformanceStage, createCubismSink, sampleNative } from '../dist/stage.js';
+import { PerformanceStage, createCubismSink, createCubismWebSink, sampleNative } from '../dist/stage.js';
 
 function tracks(v) {
   return { ParamAngleX: [[0, 0], [0.5, v], [1, 0]] };
@@ -97,4 +97,42 @@ test('createCubismSink: alias with ids/scale and array form', () => {
     ['A_X2', 6],
     ['E_L', 2],
   ]);
+});
+
+function webModel(names) {
+  // CubismId handles from the Cubism Web SDK only expose isEqual; comparing
+  // them to a plain string is always false, which is why addParameterValueById
+  // with a string name silently does nothing there.
+  const handles = names.map((name) => ({ name, isEqual(other) { return other === this.name; } }));
+  const calls = [];
+  return {
+    calls,
+    handles,
+    getParameterCount: () => handles.length,
+    getParameterId: (i) => handles[i] ?? null,
+    addParameterValueById: (id, value) => calls.push([id, value]),
+  };
+}
+
+test('createCubismWebSink: resolves CubismId handles instead of passing strings', () => {
+  const model = webModel(['ParamAngleX', 'ParamAngleY']);
+  const sink = createCubismWebSink(model);
+  sink('ParamAngleX', 2.5);
+  sink('ParamCheek', 1); // not on this model: dropped
+  assert.equal(model.calls.length, 1);
+  assert.equal(model.calls[0][0], model.handles[0]);
+  assert.equal(model.calls[0][1], 2.5);
+});
+
+test('createCubismWebSink: alias resolves custom ids and applies scale', () => {
+  const model = webModel(['ParamAngleX', 'CustomX']);
+  const sink = createCubismWebSink(model, { alias: { ParamAngleX: { ids: ['ParamAngleX', 'CustomX'], scale: 0.5 } } });
+  sink('ParamAngleX', 4);
+  assert.deepEqual(
+    model.calls.map((c) => [c[0].name, c[1]]),
+    [
+      ['ParamAngleX', 2],
+      ['CustomX', 2],
+    ],
+  );
 });
