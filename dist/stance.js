@@ -58,7 +58,7 @@ export function parseStance(raw) {
     const params = {};
     let kept = 0;
     for (const [param, value] of Object.entries(source)) {
-        if (param === 'in' || param === 'out' || param === 'name')
+        if (param === 'in' || param === 'out' || param === 'transition' || param === 'name')
             continue;
         let v = null;
         let blend = 'add';
@@ -92,11 +92,19 @@ export function parseStance(raw) {
     const outMs = msOf(obj.out, stanceDefaultOutMs);
     if (inMs === null || outMs === null)
         return null;
+    let transitionMs;
+    if (obj.transition !== undefined) {
+        const parsedTransition = msOf(obj.transition, stanceDefaultInMs);
+        if (parsedTransition === null)
+            return null;
+        transitionMs = parsedTransition;
+    }
     return {
         params,
         in: inMs,
         out: outMs,
         name: typeof obj.name === 'string' && obj.name.length > 0 ? obj.name : null,
+        ...(transitionMs === undefined ? {} : { transition: transitionMs }),
     };
 }
 function defaultNow() {
@@ -169,8 +177,9 @@ export class StanceStage {
         const current = this._current;
         if (leaving !== null) {
             if (current !== null) {
-                // 从 A 换到 B：以 B 的 in 为交叉淡化时长，旧状态的新状态共用一个权重。
-                const w = this._progress(current, nowMs);
+                // 从 A 换到 B：优先用 B 的 transition，否则用它的 in 作为交叉淡化时长。
+                const duration = current.stance.transition ?? current.stance.in;
+                const w = this._progress(current, nowMs, duration);
                 this._applyTransition(leaving.stance, current.stance, w);
                 if (w >= 1)
                     this._leaving = null;
@@ -190,16 +199,17 @@ export class StanceStage {
         }
     }
     /** 进入时是淡入进度，离开时是淡出后的剩余权重。 */
-    _progress(active, nowMs) {
+    _progress(active, nowMs, transitionMs) {
         const { stance, enterMs, exitMs } = active;
         if (exitMs !== null) {
             if (stance.out <= 0)
                 return 0;
             return 1 - smooth((nowMs - exitMs) / stance.out);
         }
-        if (stance.in <= 0)
+        const duration = transitionMs ?? stance.in;
+        if (duration <= 0)
             return 1;
-        return smooth((nowMs - enterMs) / stance.in);
+        return smooth((nowMs - enterMs) / duration);
     }
     _applyStance(stance, env) {
         for (const [param, value] of Object.entries(stance.params)) {
@@ -596,12 +606,18 @@ export function composeStance(input, context) {
         return { stance: null, notes };
     const inMs = input.in ?? stanceDefaultInMs;
     const outMs = input.out ?? stanceDefaultOutMs;
+    const transition = input.transition;
+    const hasTransition = transition !== undefined &&
+        Number.isFinite(transition) &&
+        transition >= 0 &&
+        transition <= stanceMaxTransitionMs;
     return {
         stance: {
             params,
             in: Number.isFinite(inMs) && inMs >= 0 ? inMs : stanceDefaultInMs,
             out: Number.isFinite(outMs) && outMs >= 0 ? outMs : stanceDefaultOutMs,
             name,
+            ...(hasTransition ? { transition } : {}),
         },
         notes,
     };

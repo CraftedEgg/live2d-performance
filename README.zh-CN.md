@@ -230,6 +230,56 @@ const { stance, notes } = composeStance(
 它做不到的是**加图形**：脸颊上多一条泪痕、换一双眼睛、一道疤，那是美术，不是参数。
 颜色和明暗是例外：模型如果有颜色参数（`Blush`、`ParamAllColor*`、`Paramcol_*`），照样能驱动。
 
+### 给 LLM 的表情规格与提示词菜单
+
+`resolveFaceSpec(input, context)` 是 `composeStance` 之上的高层入口，接受情绪词、表情 id
+或 `FaceSpec` 对象：
+
+```js
+import {
+  resolveFaceSpec, applyFaceSpec, describeExpressionMenu, describeTweakMenu, tweakParamCatalog,
+  paramCatalog,
+} from 'live2d-performance';
+
+const context = {
+  expressions: catalog,
+  params: paramCatalog(cdi3),
+  book: {
+    happy: { base: 'blush', tweak: { ParamEyeLSmile: 0.6 }, transition: 160 },
+    shy: 'blush',
+    angry: null, // 回到中性
+  },
+};
+
+resolveFaceSpec('happy', context);
+resolveFaceSpec({ base: 'blush', tweak: { ParamBrowLY: -0.3 }, intensity: 0.8 }, context);
+// -> { ok: true, neutral: false, stance, notes }
+```
+
+- 字符串先查 `context.book`（忽略大小写），再当模型表情 id；`'neutral'` 永远表示回中性。
+- 没有 `base` / `tweak`（或 `base: null` / `'neutral'`）的规格是从中性开始的绝对快照，
+  不在当前表情上做相对补丁；组合方式只有 `base` + `tweak`。
+- `applyFaceSpec(stage, input, context)` 负责落地：有 stance 就 `set`，明确回中性就 `clear`，
+  无效输入什么都不做。
+- `transition` 覆盖 A → B 的交叉淡化时长；`in` / `out` 仍分别控制进入和离开。
+- `faceMoods` 导出固定的 11 个情绪词；表情册的键由宿主自定义。
+
+提示词用两个精简助手就够：
+
+```js
+describeExpressionMenu(catalog, { tags: { blush: ['shy', 'happy'] } });
+// blush [shy, happy] —— 只给 id 和标签；要看完整参数再用 describeCatalog
+
+describeTweakMenu(paramCatalog(cdi3));
+// Face: ParamCheek (Blush), ParamFaceInkOn (Face Ink_Display)
+// 只留 Face / Eyes / Brows / Mouth，排除 ParamAngle* / BodyAngle* / Breath / EyeBall* /
+// EyeOpen / MouthOpenY / Neck / Head / Torso
+```
+
+`tweakParamCatalog(catalog, { groups, exclude })` 返回过滤后的参数目录；`groups: null` 在通道
+排除之前保留所有组，`exclude` 用来按模型追加要排除的参数 id。默认模式忽略组名大小写，
+并且只要组里包含核心五官参数就会识别，所以本地化的组名（例如「五官组」）也能出菜单。
+
 ## 缓存
 
 ```js
@@ -314,6 +364,7 @@ const sink = createCubismWebSink(core);
 | `src/director.ts` | 提示词输入构造、JSON 抽取、回复解析、`createDirector` |
 | `src/stage.ts` | 逐帧加性舞台；`createCubismSink`、`createCubismWebSink`、`createCubismStanceSink`、`createCubismWebStanceSink` |
 | `src/stance.ts` | 表情状态：解析校验、交叉淡化舞台、从 `exp3.json` + `cdi3.json` 生成表情表 |
+| `src/face.ts` | `FaceSpec` / `resolveFaceSpec` / `applyFaceSpec`、情绪册、精简表情与可调参数菜单 |
 | `src/cubism-web.ts` | `live2d-performance/cubism-web` 入口 |
 | `dist/` | tsc 编译产物（ESM JS + `.d.ts`），运行时入口 |
 | `assets/direction.md` | 给导演模型的系统提示词（形状语法、正负方向、规则） |
@@ -325,8 +376,8 @@ const sink = createCubismWebSink(core);
 node --test
 ```
 
-113 个用例，覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台、两种 Cubism sink，以及
-stance 层（包络、交叉淡化、三种混合、强度、表情表生成）。
+132 个用例，覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台、两种 Cubism sink，
+stance 层（包络、交叉淡化、三种混合、强度、表情表生成），以及 FaceSpec / 菜单 / 情绪册层。
 
 ## 边界 / 说明
 

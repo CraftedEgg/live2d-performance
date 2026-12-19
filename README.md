@@ -243,6 +243,59 @@ What it cannot do: add geometry. A tear on the cheek, a new pair of eyes, a scar
 not a parameter. Colour and brightness are the exception: if the model exposes colour
 parameters (`Blush`, `ParamAllColor*`, `Paramcol_*`), they are driven exactly like any other.
 
+### Face specs and prompt menus
+
+`resolveFaceSpec(input, context)` is the LLM-facing wrapper around `composeStance`. It accepts
+a mood word, an expression id, or a `FaceSpec` object:
+
+```js
+import {
+  resolveFaceSpec, applyFaceSpec, describeExpressionMenu, describeTweakMenu, tweakParamCatalog,
+  paramCatalog,
+} from 'live2d-performance';
+
+const context = {
+  expressions: catalog,
+  params: paramCatalog(cdi3),
+  book: {
+    happy: { base: 'blush', tweak: { ParamEyeLSmile: 0.6 }, transition: 160 },
+    shy: 'blush',
+    angry: null, // back to neutral
+  },
+};
+
+resolveFaceSpec('happy', context);
+resolveFaceSpec({ base: 'blush', tweak: { ParamBrowLY: -0.3 }, intensity: 0.8 }, context);
+// -> { ok: true, neutral: false, stance, notes }
+```
+
+- A string first checks `context.book` (ignoring case), then an expression id; `'neutral'`
+  always clears.
+- A spec with no `base` / `tweak` (or `base: null` / `'neutral'`) is a neutral snapshot from
+  scratch; there is no relative patch on the current face. `base` + `tweak` is the composition.
+- `applyFaceSpec(stage, input, context)` routes the result: `set` when there is a stance,
+  `clear` when neutral, and nothing for invalid input.
+- `transition` overrides the cross-fade duration for A → B; `in` / `out` still control entry
+  and exit.
+- `faceMoods` exports the fixed 11-word mood vocabulary; the book keys are host-defined.
+
+Keep prompts small with two helpers:
+
+```js
+describeExpressionMenu(catalog, { tags: { blush: ['shy', 'happy'] } });
+// blush [shy, happy] — IDs plus labels only; call describeCatalog for the full parameter list
+
+describeTweakMenu(paramCatalog(cdi3));
+// Face: ParamCheek (Blush), ParamFaceInkOn (Face Ink_Display)
+// only Face / Eyes / Brows / Mouth, without ParamAngle* / BodyAngle* / Breath / EyeBall* /
+// EyeOpen / MouthOpenY / Neck / Head / Torso
+```
+
+`tweakParamCatalog(catalog, { groups, exclude })` returns the filtered catalog; `groups: null`
+keeps all groups before the channel exclusions, and `exclude` adds model-specific IDs. Group
+names are matched case-insensitively, and in the default mode a group containing core facial
+parameters is included even when its display name is localized.
+
 ## Cache
 
 ```js
@@ -330,6 +383,7 @@ still use this package for validation, mixing and the additive stage.
 | `src/director.ts` | prompt input builder, JSON extraction, reply parsing, `createDirector` |
 | `src/stage.ts` | per-frame additive stage; `createCubismSink`, `createCubismWebSink`, `createCubismStanceSink`, `createCubismWebStanceSink` |
 | `src/stance.ts` | expression states: parse / validate, cross-fading stage, catalog built from `exp3.json` + `cdi3.json` |
+| `src/face.ts` | `FaceSpec` / `resolveFaceSpec` / `applyFaceSpec`, mood book, compact expression and tweak menus |
 | `src/cubism-web.ts` | `live2d-performance/cubism-web` entry point |
 | `dist/` | compiled ESM JS + `.d.ts` (runtime entry) |
 | `assets/direction.md` | system prompt for the director model (shape grammar, signs, rules) |
@@ -341,9 +395,9 @@ still use this package for validation, mixing and the additive stage.
 node --test
 ```
 
-113 tests cover shape validation, slew limiting, cache, mixer, orchestration, director
-parsing, the stage, both Cubism sinks, and the stance layer (envelope, cross-fade, blend
-modes, intensity, expression catalog).
+132 tests cover shape validation, slew limiting, cache, mixer, orchestration, director
+parsing, the stage, both Cubism sinks, the stance layer (envelope, cross-fade, blend modes,
+intensity, expression catalog), and the FaceSpec / menu / FaceBook layer.
 
 ## Limits / notes
 

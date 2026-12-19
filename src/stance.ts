@@ -43,6 +43,8 @@ export interface Stance {
   in: number;
   out: number;
   name: string | null;
+  /** 从另一段状态切换过来时的交叉淡化时长；省略时用 in。 */
+  transition?: number;
 }
 
 export const stanceDefaultInMs = 250;
@@ -87,7 +89,7 @@ export function parseStance(raw: unknown): Stance | null {
   const params: Record<string, StanceParamValue> = {};
   let kept = 0;
   for (const [param, value] of Object.entries(source as Record<string, unknown>)) {
-    if (param === 'in' || param === 'out' || param === 'name') continue;
+    if (param === 'in' || param === 'out' || param === 'transition' || param === 'name') continue;
     let v: number | null = null;
     let blend: StanceBlend | null = 'add';
     let weight = 1;
@@ -115,12 +117,19 @@ export function parseStance(raw: unknown): Stance | null {
   const inMs = msOf(obj.in, stanceDefaultInMs);
   const outMs = msOf(obj.out, stanceDefaultOutMs);
   if (inMs === null || outMs === null) return null;
+  let transitionMs: number | undefined;
+  if (obj.transition !== undefined) {
+    const parsedTransition = msOf(obj.transition, stanceDefaultInMs);
+    if (parsedTransition === null) return null;
+    transitionMs = parsedTransition;
+  }
 
   return {
     params,
     in: inMs,
     out: outMs,
     name: typeof obj.name === 'string' && obj.name.length > 0 ? obj.name : null,
+    ...(transitionMs === undefined ? {} : { transition: transitionMs }),
   };
 }
 
@@ -222,8 +231,9 @@ export class StanceStage {
     const current = this._current;
     if (leaving !== null) {
       if (current !== null) {
-        // 从 A 换到 B：以 B 的 in 为交叉淡化时长，旧状态的新状态共用一个权重。
-        const w = this._progress(current, nowMs);
+        // 从 A 换到 B：优先用 B 的 transition，否则用它的 in 作为交叉淡化时长。
+        const duration = current.stance.transition ?? current.stance.in;
+        const w = this._progress(current, nowMs, duration);
         this._applyTransition(leaving.stance, current.stance, w);
         if (w >= 1) this._leaving = null;
         return;
@@ -240,14 +250,15 @@ export class StanceStage {
   }
 
   /** 进入时是淡入进度，离开时是淡出后的剩余权重。 */
-  private _progress(active: Active, nowMs: number): number {
+  private _progress(active: Active, nowMs: number, transitionMs?: number): number {
     const { stance, enterMs, exitMs } = active;
     if (exitMs !== null) {
       if (stance.out <= 0) return 0;
       return 1 - smooth((nowMs - exitMs) / stance.out);
     }
-    if (stance.in <= 0) return 1;
-    return smooth((nowMs - enterMs) / stance.in);
+    const duration = transitionMs ?? stance.in;
+    if (duration <= 0) return 1;
+    return smooth((nowMs - enterMs) / duration);
   }
 
   private _applyStance(stance: Stance, env: number): void {
@@ -633,6 +644,8 @@ export interface ComposeInput {
   intensity?: number;
   in?: number;
   out?: number;
+  /** 从上一段状态切换过来时的交叉淡化时长；省略时用 in。 */
+  transition?: number;
   name?: string | null;
 }
 
@@ -713,12 +726,19 @@ export function composeStance(input: ComposeInput, context: ComposeContext): Com
   if (Object.keys(params).length === 0) return { stance: null, notes };
   const inMs = input.in ?? stanceDefaultInMs;
   const outMs = input.out ?? stanceDefaultOutMs;
+  const transition = input.transition;
+  const hasTransition =
+    transition !== undefined &&
+    Number.isFinite(transition) &&
+    transition >= 0 &&
+    transition <= stanceMaxTransitionMs;
   return {
     stance: {
       params,
       in: Number.isFinite(inMs) && inMs >= 0 ? inMs : stanceDefaultInMs,
       out: Number.isFinite(outMs) && outMs >= 0 ? outMs : stanceDefaultOutMs,
       name,
+      ...(hasTransition ? { transition } : {}),
     },
     notes,
   };

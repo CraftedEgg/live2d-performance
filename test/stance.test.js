@@ -69,6 +69,13 @@ test('parseStance: accepts the params object directly', () => {
   assert.equal(s.params.ParamCheek.v, 1);
 });
 
+test('parseStance: transition survives and an invalid one rejects the stance', () => {
+  const s = parseStance({ transition: 180, params: { ParamCheek: 1 } });
+  assert.equal(s.transition, 180);
+  assert.equal(parseStance({ transition: -1, params: { ParamCheek: 1 } }), null);
+  assert.equal(parseStance({ transition: 99999, params: { ParamCheek: 1 } }), null);
+});
+
 // ── StanceStage ──────────────────────────────────────────────────────────
 
 test('StanceStage: fades in, holds, and stops when cleared', () => {
@@ -128,6 +135,27 @@ test('StanceStage: replacing cross-fades instead of dropping to zero first', () 
   sink.calls.length = 0;
   stage.update(320);
   assert.deepEqual(sink.calls, [['add', 'B', 1]], 'old one is gone');
+  assert.equal(stage.transitioning, false);
+});
+
+test('StanceStage: stance.transition overrides in for the A to B cross-fade', () => {
+  const sink = recordingSink();
+  const stage = new StanceStage({ apply: sink });
+  stage.set(parseStance({ in: 0, out: 500, params: { A: 1 } }), 0);
+  stage.update(1);
+  assert.deepEqual(sink.calls, [['add', 'A', 1]]);
+
+  sink.calls.length = 0;
+  stage.set(parseStance({ in: 1000, transition: 100, params: { B: 1 } }), 1000);
+  stage.update(1050);
+  assert.deepEqual(sink.calls, [
+    ['add', 'A', 0.5],
+    ['add', 'B', 0.5],
+  ]);
+
+  sink.calls.length = 0;
+  stage.update(1100);
+  assert.deepEqual(sink.calls, [['add', 'B', 1]], 'transition 100ms wins over in 1000ms');
   assert.equal(stage.transitioning, false);
 });
 

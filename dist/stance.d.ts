@@ -25,6 +25,8 @@ export interface Stance {
     in: number;
     out: number;
     name: string | null;
+    /** 从另一段状态切换过来时的交叉淡化时长；省略时用 in。 */
+    transition?: number;
 }
 export declare const stanceDefaultInMs = 250;
 export declare const stanceDefaultOutMs = 300;
@@ -179,6 +181,8 @@ export interface ComposeInput {
     intensity?: number;
     in?: number;
     out?: number;
+    /** 从上一段状态切换过来时的交叉淡化时长；省略时用 in。 */
+    transition?: number;
     name?: string | null;
 }
 export interface ComposeContext {
