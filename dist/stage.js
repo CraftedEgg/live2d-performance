@@ -190,3 +190,93 @@ export function createCubismWebSink(model, { alias = null } = {}) {
     };
     return createCubismSink(applying, { alias });
 }
+function aliasTargets(alias, param) {
+    const link = alias === null || alias === undefined
+        ? undefined
+        : alias instanceof Map
+            ? alias.get(param)
+            : alias[param];
+    if (link === undefined || link === null)
+        return [{ id: param, scale: 1 }];
+    const entries = Array.isArray(link) ? link : [link];
+    const out = [];
+    for (const entry of entries) {
+        const ids = Array.isArray(entry.ids) ? entry.ids : [entry.id ?? param];
+        for (const id of ids)
+            out.push({ id, scale: entry.scale ?? 1 });
+    }
+    return out;
+}
+/**
+ * 给状态层做 sink。`alias` 的 `scale` 只作用于 add；multiply / overwrite
+ * 用的是倍率或绝对值，乘一个 scale 没有意义。
+ */
+export function createCubismStanceSink(model, { alias = null } = {}) {
+    const addSink = createCubismSink(model, { alias });
+    const sink = { add: addSink };
+    if (typeof model.multiplyParameterValueById === 'function') {
+        sink.multiply = (param, factor, weight) => {
+            for (const { id } of aliasTargets(alias, param))
+                model.multiplyParameterValueById(id, factor, weight);
+        };
+    }
+    if (typeof model.setParameterValueById === 'function') {
+        sink.set = (param, value, weight) => {
+            for (const { id, scale } of aliasTargets(alias, param))
+                model.setParameterValueById(id, value * scale, weight);
+        };
+    }
+    return sink;
+}
+/**
+ * 给 Cubism Web SDK 做状态层的 sink。
+ *
+ * 和 `createCubismWebSink` 一样按 `getParameterId(i).isEqual(name)` 解析句柄，
+ * 区别是不预先收参数名：表情用的是模型自己的参数（`PARAM_EXP3`、
+ * `ParamFaceInkOn`……），调用方事先不知道有哪些。所以这里懒解析——
+ * 某个名字第一次用到时扫一遍参数表，之后走缓存，没找到也记住。
+ */
+export function createCubismWebStanceSink(model, { alias = null } = {}) {
+    const handles = new Map();
+    const resolve = (name) => {
+        if (handles.has(name))
+            return handles.get(name) ?? undefined;
+        const count = model.getParameterCount();
+        for (let i = 0; i < count; i++) {
+            const id = model.getParameterId(i);
+            if (id !== null && id !== undefined && id.isEqual(name)) {
+                handles.set(name, id);
+                return id;
+            }
+        }
+        handles.set(name, null);
+        return undefined;
+    };
+    const addSink = createCubismSink({
+        addParameterValueById: (name, value) => {
+            const id = resolve(name);
+            if (id !== undefined)
+                model.addParameterValueById(id, value);
+        },
+    }, { alias });
+    const sink = { add: addSink };
+    if (typeof model.multiplyParameterValueById === 'function') {
+        sink.multiply = (param, factor, weight) => {
+            for (const { id } of aliasTargets(alias, param)) {
+                const handle = resolve(id);
+                if (handle !== undefined)
+                    model.multiplyParameterValueById(handle, factor, weight);
+            }
+        };
+    }
+    if (typeof model.setParameterValueById === 'function') {
+        sink.set = (param, value, weight) => {
+            for (const { id, scale } of aliasTargets(alias, param)) {
+                const handle = resolve(id);
+                if (handle !== undefined)
+                    model.setParameterValueById(handle, value * scale, weight);
+            }
+        };
+    }
+    return sink;
+}

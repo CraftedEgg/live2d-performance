@@ -1,0 +1,118 @@
+/** 混合模式，和 Live2D 表情文件里的 Blend 一一对应。 */
+export type StanceBlend = 'add' | 'multiply' | 'overwrite';
+/** 一个参数的目标值：add 是偏移，multiply 是倍率，overwrite 是绝对值。 */
+export interface StanceParamValue {
+    v: number;
+    blend?: StanceBlend;
+}
+export interface StanceInit {
+    params: Record<string, number | StanceParamValue>;
+    /** 淡入毫秒，默认 250。 */
+    in?: number;
+    /** 淡出毫秒，默认 300。 */
+    out?: number;
+    /** 只给人看的标签，比如表情 id。 */
+    name?: string;
+}
+/** 一段状态。 */
+export interface Stance {
+    params: Record<string, StanceParamValue>;
+    in: number;
+    out: number;
+    name: string | null;
+}
+export declare const stanceDefaultInMs = 250;
+export declare const stanceDefaultOutMs = 300;
+export declare const stanceMaxTransitionMs = 5000;
+/** multiply 允许到 2，add/overwrite 到 ±2，再多基本是写错了。 */
+export declare const stanceMaxValue = 2;
+/**
+ * 解析一段状态。认不出来返回 null；能认出但个别参数坏掉，就丢掉那几个参数
+ * （和形状层一致：不因为一个错参数把整段表情扔掉）。
+ */
+export declare function parseStance(raw: unknown): Stance | null;
+/** 宿主写参数用的三个口子。只有 add 的宿主，另外两个可以省略。 */
+export interface StanceSink {
+    add(param: string, offset: number): void;
+    multiply?(param: string, factor: number, weight: number): void;
+    set?(param: string, value: number, weight: number): void;
+}
+export interface StanceStageOptions {
+    apply: StanceSink;
+    now?: () => number;
+    /** 没有对应接口时的降级记录，只用来诊断。 */
+    onFallback?: ((param: string, blend: StanceBlend) => void) | null;
+}
+/** 一个状态层：同一时刻只有一个当前状态，替换时交叉淡化。 */
+export declare class StanceStage {
+    private readonly _apply;
+    private readonly _now;
+    private readonly _onFallback;
+    private _current;
+    private _leaving;
+    constructor({ apply, now, onFallback }: StanceStageOptions);
+    /** 当前状态的名字（通常是表情 id）。没有就是 null。 */
+    get current(): string | null;
+    /** 正在淡出的上一段状态还在不在。 */
+    get transitioning(): boolean;
+    /**
+     * 换成这段状态。旧的那段从当前位置淡出，新的淡入，两段同时走，
+     * 所以中途不会先掉回 0 再爬起来。
+     */
+    set(stance: Stance | null | undefined, nowMs?: number): void;
+    /** 淡出到 0。没有当前状态时什么都不做。 */
+    clear(nowMs?: number): void;
+    /** 立刻抹掉，不做淡出。切角色、打断整段表演时用。 */
+    reset(): void;
+    /**
+     * 每帧调用一次，位置和动作层一样：宿主写完基础参数之后、渲染之前。
+     */
+    update(nowMs?: number): void;
+    private _envelope;
+    private _applyStance;
+    private _fallback;
+}
+/** exp3.json 里的一条参数。 */
+export interface ExpressionParam {
+    id: string;
+    v: number;
+    blend: StanceBlend;
+}
+/** 一个表情：名字 + 它设了哪些参数。 */
+export interface ExpressionEntry {
+    id: string;
+    /** 模型里给的显示名（model3.json 的 Expressions[].Name），没有就是 id。 */
+    name: string;
+    params: ExpressionParam[];
+    /** 从 cdi3.json 读到的人话参数名，方便给提示词看。 */
+    labels: Record<string, string>;
+}
+/** 参数的显示名和分组，来自 cdi3.json。 */
+export declare function readParameterNames(cdi3: unknown): Record<string, {
+    name: string;
+    group: string | null;
+}>;
+/** 解析一个 exp3.json。认不出来返回空数组。 */
+export declare function parseExpressionFile(raw: unknown): ExpressionParam[];
+export interface CatalogInput {
+    /** model3.json 的内容（取 FileReferences.Expressions[].Name / File）。 */
+    model3?: unknown;
+    /** cdi3.json 的内容。 */
+    cdi3?: unknown;
+    /** 文件名 → exp3.json 的内容。键要和 model3.json 里写的 File 对得上。 */
+    files: Record<string, unknown>;
+}
+/**
+ * 把模型自带的表达式文件读成一张表。
+ *
+ * 这一步是整个表情方案的关键：调用方不用手写 emotionMap，模型有什么表情、
+ * 每个表情动了哪些参数、这些参数在人话里叫什么，全从文件里来。
+ */
+export declare function expressionCatalog({ model3, cdi3, files }: CatalogInput): ExpressionEntry[];
+/**
+ * 把表情表写成人话清单，直接塞进提示词。
+ * 一条一行：`face_ink — PARAM_EXP3 (3 ...) = 1`
+ */
+export declare function describeCatalog(catalog: ExpressionEntry[]): string;
+/** 把一个表情变成一段状态；intensity 缩放 add/multiply 的幅度。 */
+export declare function expressionToStance(entry: ExpressionEntry, intensity?: number): Stance | null;

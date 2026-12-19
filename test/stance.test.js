@@ -1,0 +1,277 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  StanceStage,
+  describeCatalog,
+  expressionCatalog,
+  expressionToStance,
+  parseStance,
+  readParameterNames,
+} from '../dist/stance.js';
+import { createCubismStanceSink } from '../dist/stage.js';
+
+function recordingSink() {
+  const calls = [];
+  return {
+    calls,
+    add: (p, v) => calls.push(['add', p, v]),
+    multiply: (p, v, w) => calls.push(['multiply', p, v, w]),
+    set: (p, v, w) => calls.push(['set', p, v, w]),
+  };
+}
+
+// ── parseStance ──────────────────────────────────────────────────────────
+
+test('parseStance: bare numbers mean add, defaults for in/out', () => {
+  const s = parseStance({ params: { ParamCheek: 0.6, ParamFaceInkOn: 1 } });
+  assert.equal(s.in, 250);
+  assert.equal(s.out, 300);
+  assert.equal(s.name, null);
+  assert.deepEqual(s.params.ParamCheek, { v: 0.6 });
+  assert.equal(s.params.ParamFaceInkOn.v, 1);
+});
+
+test('parseStance: explicit blend and transitions survive', () => {
+  const s = parseStance({
+    name: 'face_ink',
+    in: 120,
+    out: 400,
+    params: { PARAM_EXP3: { v: 1, blend: 'add' }, Shade: { v: 0.5, blend: 'multiply' } },
+  });
+  assert.equal(s.name, 'face_ink');
+  assert.equal(s.in, 120);
+  assert.equal(s.out, 400);
+  assert.deepEqual(s.params.Shade, { v: 0.5, blend: 'multiply' });
+});
+
+test('parseStance: one bad parameter does not lose the good ones', () => {
+  const s = parseStance({
+    params: { Good: 1, TooBig: 5, NotNumber: 'x', BadBlend: { v: 1, blend: 'screen' } },
+  });
+  assert.deepEqual(Object.keys(s.params), ['Good']);
+});
+
+test('parseStance: nothing usable, or a broken transition, means null', () => {
+  assert.equal(parseStance({ params: { TooBig: 9 } }), null);
+  assert.equal(parseStance({ params: {} }), null);
+  assert.equal(parseStance(null), null);
+  assert.equal(parseStance({ in: -1, params: { A: 1 } }), null);
+  assert.equal(parseStance({ in: 99999, params: { A: 1 } }), null);
+});
+
+test('parseStance: accepts the params object directly', () => {
+  const s = parseStance({ ParamCheek: 1 });
+  assert.equal(s.params.ParamCheek.v, 1);
+});
+
+// ── StanceStage ──────────────────────────────────────────────────────────
+
+test('StanceStage: fades in, holds, and stops when cleared', () => {
+  const sink = recordingSink();
+  const stage = new StanceStage({ apply: sink });
+  stage.set(parseStance({ in: 100, out: 100, params: { ParamCheek: 1 } }), 0);
+  assert.equal(stage.current, null);
+
+  stage.update(50);
+  const mid = sink.calls.at(-1)[2];
+  assert.ok(mid > 0 && mid < 1, `half way in, got ${mid}`);
+
+  sink.calls.length = 0;
+  stage.update(200);
+  assert.deepEqual(sink.calls, [['add', 'ParamCheek', 1]]);
+
+  sink.calls.length = 0;
+  stage.clear(200);
+  stage.update(250);
+  const out = sink.calls.at(-1)[2];
+  assert.ok(out > 0 && out < 1, `half way out, got ${out}`);
+
+  sink.calls.length = 0;
+  stage.update(300);
+  assert.deepEqual(sink.calls, [], 'fully faded out, nothing applied');
+});
+
+test('StanceStage: replacing cross-fades instead of dropping to zero first', () => {
+  const sink = recordingSink();
+  const stage = new StanceStage({ apply: sink });
+  stage.set(parseStance({ in: 100, out: 100, params: { A: 1 }, name: 'a' }), 0);
+  stage.update(200);
+  assert.deepEqual(sink.calls, [['add', 'A', 1]]);
+
+  sink.calls.length = 0;
+  stage.set(parseStance({ in: 100, out: 100, params: { B: 1 }, name: 'b' }), 200);
+  assert.equal(stage.current, 'b');
+  assert.equal(stage.transitioning, true);
+  // halfway through both transitions: the old one is leaving, the new one entering
+  stage.update(250);
+  const halfway = sink.calls.map((c) => [c[1], c[2]]).sort();
+  assert.deepEqual(halfway, [
+    ['A', 0.5],
+    ['B', 0.5],
+  ]);
+
+  sink.calls.length = 0;
+  stage.update(320);
+  assert.deepEqual(sink.calls, [['add', 'B', 1]], 'old one is gone');
+  assert.equal(stage.transitioning, false);
+});
+
+test('StanceStage: reset drops everything immediately', () => {
+  const sink = recordingSink();
+  const stage = new StanceStage({ apply: sink });
+  stage.set(parseStance({ in: 0, params: { A: 1 } }), 0);
+  stage.reset();
+  sink.calls.length = 0;
+  stage.update(100);
+  assert.deepEqual(sink.calls, []);
+  assert.equal(stage.current, null);
+});
+
+test('StanceStage: add / multiply / overwrite reach the matching sink method', () => {
+  const sink = recordingSink();
+  const stage = new StanceStage({ apply: sink });
+  stage.set(
+    parseStance({
+      in: 0,
+      params: {
+        Add: { v: 0.5, blend: 'add' },
+        Mul: { v: 0.5, blend: 'multiply' },
+        Over: { v: 0.9, blend: 'overwrite' },
+      },
+    }),
+    0,
+  );
+  stage.update(10);
+  const byName = Object.fromEntries(sink.calls.map((c) => [c[1], c]));
+  assert.deepEqual(byName.Add, ['add', 'Add', 0.5]);
+  assert.deepEqual(byName.Mul, ['multiply', 'Mul', 0.5, 1]);
+  assert.deepEqual(byName.Over, ['set', 'Over', 0.9, 1]);
+});
+
+test('StanceStage: a sink without multiply/set reports the fallback instead of guessing', () => {
+  const seen = [];
+  const stage = new StanceStage({
+    apply: { add: () => {} },
+    onFallback: (param, blend) => seen.push([param, blend]),
+  });
+  stage.set(parseStance({ in: 0, params: { Mul: { v: 0.5, blend: 'multiply' }, Over: { v: 1, blend: 'overwrite' } } }), 0);
+  stage.update(10);
+  assert.deepEqual(seen, [
+    ['Mul', 'multiply'],
+    ['Over', 'overwrite'],
+  ]);
+});
+
+// ── expressionCatalog ────────────────────────────────────────────────────
+
+// Real shape: whale-girl's "03 脸黑" is one parameter pushed to 1.
+const FACE_INK = { Type: 'Live2D Expression', Parameters: [{ Id: 'PARAM_EXP3', Value: 1.0, Blend: 'Add' }] };
+const BLUSH = {
+  Type: 'Live2D Expression',
+  Parameters: [
+    { Id: 'ParamCheek', Value: 1.0, Blend: 'Add' },
+    { Id: 'ParamEyeLSmile', Value: 0.6, Blend: 'Add' },
+  ],
+};
+const MODEL3 = {
+  FileReferences: {
+    Expressions: [
+      { Name: 'face_ink', File: 'EXP/03 脸黑.exp3.json' },
+      { Name: 'blush', File: 'EXP/04 脸红.exp3.json' },
+    ],
+  },
+};
+const CDI3 = {
+  Parameters: [
+    { Id: 'PARAM_EXP3', Name: '3 脸黑', GroupId: 'ParamGroup4' },
+    { Id: 'ParamCheek', Name: 'Blush', GroupId: 'ParamGroupFace' },
+  ],
+};
+
+test('readParameterNames: id → human name and group', () => {
+  const names = readParameterNames(CDI3);
+  assert.equal(names.ParamCheek.name, 'Blush');
+  assert.equal(names.ParamCheek.group, 'ParamGroupFace');
+  assert.equal(names.PARAM_EXP3.name, '3 脸黑');
+  assert.deepEqual(readParameterNames(null), {});
+});
+
+test('expressionCatalog: reads declared expressions and resolves labels', () => {
+  const catalog = expressionCatalog({
+    model3: MODEL3,
+    cdi3: CDI3,
+    files: { 'EXP/03 脸黑.exp3.json': FACE_INK, 'EXP/04 脸红.exp3.json': BLUSH },
+  });
+  assert.equal(catalog.length, 2);
+  assert.equal(catalog[0].id, 'face_ink');
+  assert.equal(catalog[0].labels.PARAM_EXP3, '3 脸黑');
+  assert.equal(catalog[1].params.length, 2);
+  assert.equal(catalog[1].labels.ParamCheek, 'Blush');
+});
+
+test('expressionCatalog: falls back to file names when model3 has no Expressions', () => {
+  const catalog = expressionCatalog({ files: { 'a.exp3.json': FACE_INK } });
+  assert.equal(catalog.length, 1);
+  assert.equal(catalog[0].id, 'a.exp3.json');
+});
+
+test('expressionCatalog: skips expressions whose file is missing or empty', () => {
+  const catalog = expressionCatalog({
+    model3: MODEL3,
+    cdi3: CDI3,
+    files: { 'EXP/04 脸红.exp3.json': BLUSH },
+  });
+  assert.deepEqual(catalog.map((e) => e.id), ['blush']);
+});
+
+test('describeCatalog: one line per expression, with names', () => {
+  const catalog = expressionCatalog({ model3: MODEL3, cdi3: CDI3, files: { 'EXP/03 脸黑.exp3.json': FACE_INK } });
+  assert.equal(describeCatalog(catalog), 'face_ink: PARAM_EXP3 (3 脸黑) add 1');
+});
+
+test('expressionToStance: intensity scales add and multiply, not overwrite', () => {
+  const catalog = expressionCatalog({
+    model3: MODEL3,
+    cdi3: CDI3,
+    files: {
+      'EXP/03 脸黑.exp3.json': FACE_INK,
+      'EXP/04 脸红.exp3.json': { Parameters: [{ Id: 'Shade', Value: 0.5, Blend: 'Multiply' }, { Id: 'Solid', Value: 1, Blend: 'Overwrite' }] },
+    },
+  });
+  const ink = expressionToStance(catalog[0], 0.5);
+  assert.equal(ink.params.PARAM_EXP3.v, 0.5);
+  assert.equal(ink.name, 'face_ink');
+
+  const mixed = expressionToStance(catalog[1], 0.5);
+  assert.equal(mixed.params.Shade.blend, 'multiply');
+  assert.equal(mixed.params.Shade.v, 0.75, '1 + (0.5-1)*0.5');
+  assert.deepEqual(mixed.params.Solid, { v: 1, blend: 'overwrite' });
+});
+
+// ── createCubismStanceSink ───────────────────────────────────────────────
+
+test('createCubismStanceSink: wires add / multiply / set to the model', () => {
+  const calls = [];
+  const model = {
+    addParameterValueById: (id, v) => calls.push(['add', id, v]),
+    multiplyParameterValueById: (id, v, w) => calls.push(['multiply', id, v, w]),
+    setParameterValueById: (id, v, w) => calls.push(['set', id, v, w]),
+  };
+  const sink = createCubismStanceSink(model);
+  sink.add('ParamCheek', 1);
+  sink.multiply('Shade', 0.5, 0.7);
+  sink.set('Solid', 1, 0.4);
+  assert.deepEqual(calls, [
+    ['add', 'ParamCheek', 1],
+    ['multiply', 'Shade', 0.5, 0.7],
+    ['set', 'Solid', 1, 0.4],
+  ]);
+});
+
+test('createCubismStanceSink: a model with only add exposes only add', () => {
+  const sink = createCubismStanceSink({ addParameterValueById: () => {} });
+  assert.equal(typeof sink.add, 'function');
+  assert.equal(sink.multiply, undefined);
+  assert.equal(sink.set, undefined);
+});

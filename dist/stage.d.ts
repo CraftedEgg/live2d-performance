@@ -1,3 +1,4 @@
+import type { StanceSink } from './stance.js';
 /** [t, native] 关键帧。 */
 export type NativeKey = [number, number];
 /** 清理过的 tracks：只含可用轨道。 */
@@ -85,3 +86,31 @@ export interface CubismWebModelLike {
 export declare function createCubismWebSink(model: CubismWebModelLike, { alias }?: {
     alias?: AliasMap | null;
 }): (param: string, offset: number) => void;
+/** 三个写参数接口；后两个可以没有。 */
+export interface CubismModelFullLike extends CubismModelLike {
+    multiplyParameterValueById?(id: string, value: number, weight?: number): void;
+    setParameterValueById?(id: string, value: number, weight?: number): void;
+}
+/**
+ * 给状态层做 sink。`alias` 的 `scale` 只作用于 add；multiply / overwrite
+ * 用的是倍率或绝对值，乘一个 scale 没有意义。
+ */
+export declare function createCubismStanceSink(model: CubismModelFullLike, { alias }?: {
+    alias?: AliasMap | null;
+}): StanceSink;
+/** Cubism Web SDK 里状态层还会用到的两个方法。 */
+export interface CubismWebModelFullLike extends CubismWebModelLike {
+    multiplyParameterValueById?(id: unknown, value: number, weight?: number): void;
+    setParameterValueById?(id: unknown, value: number, weight?: number): void;
+}
+/**
+ * 给 Cubism Web SDK 做状态层的 sink。
+ *
+ * 和 `createCubismWebSink` 一样按 `getParameterId(i).isEqual(name)` 解析句柄，
+ * 区别是不预先收参数名：表情用的是模型自己的参数（`PARAM_EXP3`、
+ * `ParamFaceInkOn`……），调用方事先不知道有哪些。所以这里懒解析——
+ * 某个名字第一次用到时扫一遍参数表，之后走缓存，没找到也记住。
+ */
+export declare function createCubismWebStanceSink(model: CubismWebModelFullLike, { alias }?: {
+    alias?: AliasMap | null;
+}): StanceSink;

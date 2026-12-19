@@ -22,6 +22,7 @@ TypeScript 源码，零运行时依赖，编译产物是纯 ESM（`dist/`），�
 | 动作和台词对不上 | 可把表演摊到已说出口的台词时长上（上限 1.8 倍），句末补极小的一拍。 |
 | 坏 JSON 把参数写成 NaN | 硬校验逐条丢弃坏轨道（首尾归零、值域、时长、标准参数名）。 |
 | 为什么她没动查不出来 | 每次表演留一条追踪：回放 / 改写 / 生成 / 跳过 + 原因。 |
+| 表情只能从一张手写的固定表里选 | `expressionCatalog()` 读模型自己的 `exp3.json` / `cdi3.json`：表情会保持、会交叉淡化，可以组合和调强度，不用再维护 emotionMap |
 
 ## 安装
 
@@ -135,6 +136,65 @@ perf.microBeat();
 - `ParamMouthOpenY` 正值张嘴；`ParamMouthForm` 正值嘴角上扬
 - `ParamBodyAngleX/Y/Z` 上限 ±10
 
+## 表情状态（stance 层）
+
+上面讲的都是**临时动作**：每条轨道首尾归零，说完就散了。表情正好相反——它要一直保持，
+直到被下一个表情替换。这一层单独处理这件事，而且除了模型自己的文件什么都不需要：
+
+```js
+import {
+  StanceStage,
+  createCubismWebStanceSink,
+  expressionCatalog,
+  expressionToStance,
+} from 'live2d-performance/cubism-web';
+
+const stance = new StanceStage({ apply: createCubismWebStanceSink(core) });
+
+stance.set(expressionToStance(catalog.find((e) => e.id === 'face_ink'), 0.8)); // 淡入并保持
+stance.clear();                                                              // 淡出
+// 每帧：基础参数之后、渲染之前
+stance.update(performance.now());
+```
+
+`expressionCatalog()` 读模型自带的文件，所以不用再维护一份手写 emotionMap：
+
+```js
+const catalog = expressionCatalog({
+  model3,        // mao_pro.model3.json
+  cdi3,          // mao_pro.cdi3.json —— 参数的人话名
+  files: { 'EXP/03 脸黑.exp3.json': faceInkJson, 'EXP/04 脸红.exp3.json': blushJson },
+});
+describeCatalog(catalog);
+// face_ink: PARAM_EXP3 (3 脸黑) add 1
+// blush: ParamCheek (Blush) add 1, ParamEyeLSmile (…) add 0.6
+```
+
+**这不是「让 LLM 画一张新脸」。** `exp3.json` 本身就是一张参数表——鲸鱼娘的「03 脸黑」
+就是 `PARAM_EXP3 = 1.0, Blend: Add`。所以模型能组合和调制**模型里已有**的部件
+（脸黑 + 脸红，强度 60%），造不出模型里没有的图形。
+
+三种混合，对应 Cubism 的三个写参数接口：
+
+| 混合 | 写参数 | 含义 |
+|---|---|---|
+| `add` | `addParameterValueById(id, v × env)` | 偏移，大多数表情文件用的是这个 |
+| `multiply` | `multiplyParameterValueById(id, v, env)` | 倍率，颜色、明暗 |
+| `overwrite` | `setParameterValueById(id, v, env)` | 绝对值，SDK 按 `env` 做 lerp |
+
+`env` 是包络：淡入、保持为 1、淡出。替换表情时是交叉淡化——旧的开始退出、新的同时进入，
+所以中间不会先掉回 0。
+
+两个要知道的坑：
+
+- **开关参数只有 0/1。** `PARAM_EXP3`、`ParamFaceInkOn` 这类控制部件显隐，`add 0.5` 会得到
+  半开状态，看着像渲染 bug。混合方式照抄原文件的 `Blend`，强度只缩放 `add` / `multiply`。
+- **表情和动作会抢同一个参数。** 表情动了眉毛、动作又去动眉毛，会叠加过头。要么表情占住
+  该参数、让动作让路，要么在保持表情时把动作强度压下来。
+
+stance 层是可选的：只有动作层也能用；`StanceStage` 接受任何有 `add` 的 sink（缺
+`multiply` / `set` 时会回报降级，而不是自己猜）。
+
 ## 缓存
 
 ```js
@@ -217,7 +277,8 @@ const sink = createCubismWebSink(core);
 | `src/mixer.ts` | 时间线编译、重叠混合、采样验证、强度压制 |
 | `src/performance.ts` | 编排：缓存 → 导演 → 修正 → 发送；追踪；重复抑制；每轮配额 |
 | `src/director.ts` | 提示词输入构造、JSON 抽取、回复解析、`createDirector` |
-| `src/stage.ts` | 逐帧加性舞台；`createCubismSink`、`createCubismWebSink` |
+| `src/stage.ts` | 逐帧加性舞台；`createCubismSink`、`createCubismWebSink`、`createCubismStanceSink`、`createCubismWebStanceSink` |
+| `src/stance.ts` | 表情状态：解析校验、交叉淡化舞台、从 `exp3.json` + `cdi3.json` 生成表情表 |
 | `src/cubism-web.ts` | `live2d-performance/cubism-web` 入口 |
 | `dist/` | tsc 编译产物（ESM JS + `.d.ts`），运行时入口 |
 | `assets/direction.md` | 给导演模型的系统提示词（形状语法、正负方向、规则） |
@@ -229,8 +290,8 @@ const sink = createCubismWebSink(core);
 node --test
 ```
 
-75 个用例，覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台，以及两种 Cubism sink
-（Cubism Web sink 的用例复现了真实 SDK 的句柄解析行为）。
+93 个用例，覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台、两种 Cubism sink，以及
+stance 层（包络、交叉淡化、三种混合、表情表生成）。
 
 ## 边界 / 说明
 

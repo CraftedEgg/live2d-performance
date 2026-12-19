@@ -22,6 +22,7 @@ TypeScript source, zero runtime dependencies, compiled to plain ESM JavaScript (
 | The act does not fit the line | Can stretch the acting over the spoken text (capped at 1.8×), plus a tiny beat at sentence ends. |
 | Bad JSON turns a parameter into NaN | Hard validation drops bad tracks (zero on both ends, range, duration, standard parameter names). |
 | "Why didn't she move?" | A trace line for every performance: replay / adapt / miss / skipped + reason. |
+| Only a fixed, hand-mapped list of faces | `expressionCatalog()` reads the model's own `exp3.json` / `cdi3.json`; expressions hold and cross-fade, and can be combined and scaled — no emotion map to maintain |
 
 ## Install
 
@@ -138,6 +139,72 @@ give feedback later (`perf.settle(variant, { positive: true, context: 'confessio
 - `ParamMouthOpenY` positive = open mouth; `ParamMouthForm` positive = smile
 - `ParamBodyAngleX/Y/Z` max ±10
 
+## Expression states (stance layer)
+
+Everything above is *transient* acting: every track returns to zero, so it is gone when the
+line ends. An expression is the opposite — it holds until something replaces it. A second,
+much smaller layer handles that, and it needs nothing but the model's own files:
+
+```js
+import {
+  StanceStage,
+  createCubismWebStanceSink,
+  expressionCatalog,
+  expressionToStance,
+} from 'live2d-performance/cubism-web';
+
+const stance = new StanceStage({ apply: createCubismWebStanceSink(core) });
+
+stance.set(expressionToStance(catalog.find((e) => e.id === 'face_ink'), 0.8)); // fade in, hold
+stance.clear();                                                              // fade out
+// per frame, after the base parameters and before rendering:
+stance.update(performance.now());
+```
+
+`expressionCatalog()` reads what the model already ships, so nobody has to maintain a
+hand-written emotion map:
+
+```js
+const catalog = expressionCatalog({
+  model3,        // mao_pro.model3.json
+  cdi3,          // mao_pro.cdi3.json — parameter display names
+  files: { 'EXP/03 脸黑.exp3.json': faceInkJson, 'EXP/04 脸红.exp3.json': blushJson },
+});
+describeCatalog(catalog);
+// face_ink: PARAM_EXP3 (3 脸黑) add 1
+// blush: ParamCheek (Blush) add 1, ParamEyeLSmile (…) add 0.6
+```
+
+**This is not "the LLM draws a new face".** An `exp3.json` *is* a parameter table —
+whale-girl's "03 脸黑" is literally `PARAM_EXP3 = 1.0, Blend: Add`. So the model can combine
+and modulate the parts the model has (`face_ink` + `blush`, at 60%), and it cannot invent
+geometry that does not exist.
+
+Three blends, one per Cubism write call:
+
+| Blend | Write | Meaning |
+|---|---|---|
+| `add` | `addParameterValueById(id, v × env)` | offset — what most expression files use |
+| `multiply` | `multiplyParameterValueById(id, v, env)` | scale — colours, shading |
+| `overwrite` | `setParameterValueById(id, v, env)` | absolute value; the SDK lerps by `env` |
+
+`env` is the envelope: fade in, hold at 1, fade out. Replacing a stance cross-fades — the old
+one starts leaving while the new one enters — so a faded expression never dips to zero in
+between.
+
+Two caveats worth knowing:
+
+- **Switch parameters are 0/1.** `PARAM_EXP3`, `ParamFaceInkOn` and friends drive part
+  visibility. `add 0.5` gives a half-open switch, which can look like a rendering bug. Keep
+  the `Blend` from the original file and only scale `add` / `multiply` by intensity.
+- **Expressions and acting fight over the same parameters.** An expression that moves the
+  brows and a performance that also moves the brows will stack. Give the expression the
+  parameter and let the beat yield, or scale the beat down while a stance is held.
+
+The stance layer is optional: the acting layer works without it, and `StanceStage` accepts any
+sink that has `add` (a sink without `multiply` / `set` gets a fallback report instead of a
+guess).
+
 ## Cache
 
 ```js
@@ -224,7 +291,8 @@ still use this package for validation, mixing and the additive stage.
 | `src/mixer.ts` | timeline compilation, overlap mixing, sampled verification, intensity suppression |
 | `src/performance.ts` | orchestration: cache → director → fix → send; trace; repeat suppression; per-turn quota |
 | `src/director.ts` | prompt input builder, JSON extraction, reply parsing, `createDirector` |
-| `src/stage.ts` | per-frame additive stage; `createCubismSink`, `createCubismWebSink` |
+| `src/stage.ts` | per-frame additive stage; `createCubismSink`, `createCubismWebSink`, `createCubismStanceSink`, `createCubismWebStanceSink` |
+| `src/stance.ts` | expression states: parse / validate, cross-fading stage, catalog built from `exp3.json` + `cdi3.json` |
 | `src/cubism-web.ts` | `live2d-performance/cubism-web` entry point |
 | `dist/` | compiled ESM JS + `.d.ts` (runtime entry) |
 | `assets/direction.md` | system prompt for the director model (shape grammar, signs, rules) |
@@ -236,9 +304,9 @@ still use this package for validation, mixing and the additive stage.
 node --test
 ```
 
-75 tests cover shape validation, slew limiting, cache, mixer, orchestration, director
-parsing, the stage, and both Cubism sinks (the Cubism Web sink test reproduces the
-real-world handle-resolution behaviour).
+93 tests cover shape validation, slew limiting, cache, mixer, orchestration, director
+parsing, the stage, both Cubism sinks, and the stance layer (envelope, cross-fade, blend
+modes, expression catalog).
 
 ## Limits / notes
 
