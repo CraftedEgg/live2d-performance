@@ -8,10 +8,6 @@ TypeScript source, zero runtime dependencies, compiled to plain ESM JavaScript (
 
 [中文说明](README.zh-CN.md)
 
-![demo](docs/demo.gif)
-
-<sub>Recorded on Open-LLM-VTuber's default model (`mao_pro`). First two seconds: the page as it is today (idle + built-in expression / motion assets). Then four seed performances are played through `PerformanceStage` by adding offsets to the model's parameters; the front-end bundle itself is untouched. Full-quality clip: [`docs/demo.mp4`](docs/demo.mp4). How it was recorded: [`docs/capture.md`](docs/capture.md).</sub>
-
 ## What it solves
 
 | Problem | What the layer does |
@@ -192,8 +188,7 @@ Pass `logger: (line) => console.log(line)` to the constructor to print each line
 - **Hook point:** `LAppModel.update()` (in `src/renderer/WebSDK/src/lappmodel.ts` of
   `Open-LLM-VTuber-Web`) ends with `this._model.update()`. Additive offsets must be
   applied after the base parameters are written and before that call — wrapping the
-  `CubismModel`'s `update` is enough, which is how the demo above was recorded
-  (verified on the current Web build; ~50 fps).
+  `CubismModel`'s `update` is enough (verified on the current Web build; ~50 fps).
 - **Base parameters already written by the host:** motion, blink, expression, drag,
   breath, physics, lip-sync. The layer adds to them; it never sets absolute values.
 - **Sink:** use `createCubismWebSink(coreModel)` — see the gotcha above.
@@ -246,8 +241,7 @@ real-world handle-resolution behaviour).
 - Not bound to any character or model. Missing parameters on a model are skipped; use
   `alias` to map to custom parameter ids.
 - Standard parameter names match Cubism 4 (`ParamAngleX`, `ParamEyeLOpen`, …).
-- The demo uses Open-LLM-VTuber's own default model `mao_pro`; its Live2D assets stay
-  under their own license and are not part of this package.
+- This package contains no Live2D model assets.
 
 ## License
 

@@ -8,10 +8,6 @@ TypeScript 源码，零运行时依赖，编译产物是纯 ESM（`dist/`），�
 
 [English](README.md)
 
-![demo](docs/demo.gif)
-
-<sub>录自 Open-LLM-VTuber 的默认模型 `mao_pro`。前两秒是页面现在的样子（待机 + 自带的表达式/动作资源）；之后通过 `PerformanceStage` 播放了四段种子表演，给模型参数叠加偏移。前端 bundle 本身未改。完整清晰版：[`docs/demo.mp4`](docs/demo.mp4)。</sub>
-
 ## 它解决什么
 
 | 问题 | 这一层的做法 |
@@ -187,7 +183,7 @@ perf.trace   // 最近 32 条 PerformanceTraceEntry
 
 - **挂点**：`LAppModel.update()`（`Open-LLM-VTuber-Web` 的 `src/renderer/WebSDK/src/lappmodel.ts`）
   最后是 `this._model.update()`。加性偏移必须在基础参数写完、这次调用之前加上——包住
-  CubismModel 的 `update` 即可，上面的演示就是这么录的（在当前 Web 构建上验证，约 50fps）。
+  CubismModel 的 `update` 即可（在当前 Web 构建上验证，约 50fps）。
 - **宿主每帧已经写好的基础参数**：动作、眨眼、表情、拖拽、呼吸、物理、口型。本层只做加法，
   不设绝对值。
 - **sink**：用 `createCubismWebSink(coreModel)`，见上面的坑。
@@ -237,8 +233,7 @@ node --test
 - 只负责表演层：不含 LLM HTTP 客户端、不含 UI、不含存储。
 - 不绑定任何角色或模型。模型缺的参数会被跳过；可用 `alias` 映射到自定义参数 id。
 - 标准参数名和 Cubism 4 的 `ParamAngleX`、`ParamEyeLOpen` 等一致。
-- 演示用的是 Open-LLM-VTuber 自带的默认模型 `mao_pro`；它的 Live2D 素材有各自的许可，
-  不随本包分发。
+- 本包不含任何 Live2D 模型素材。
 
 ## 许可
 
