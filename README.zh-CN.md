@@ -195,6 +195,10 @@ describeCatalog(catalog);
 stance 层是可选的：只有动作层也能用；`StanceStage` 接受任何有 `add` 的 sink（缺
 `multiply` / `set` 时会回报降级，而不是自己猜）。
 
+在真实模型上验证过：鲸鱼娘 15 个表情、mao_pro 7 个（`exp_01` 是编辑器填充——所有参数都是
+`add 0`——会被自动丢掉）。在运行中的页面上切到「03 脸黑」，`PARAM_EXP3` 从 0 变成 1，脸
+确实变暗；再切「04 脸红」，前一个淡出、后一个淡入。
+
 ## 缓存
 
 ```js
@@ -290,7 +294,7 @@ const sink = createCubismWebSink(core);
 node --test
 ```
 
-93 个用例，覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台、两种 Cubism sink，以及
+95 个用例，覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台、两种 Cubism sink，以及
 stance 层（包络、交叉淡化、三种混合、表情表生成）。
 
 ## 边界 / 说明

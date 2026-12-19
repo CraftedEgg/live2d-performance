@@ -24,8 +24,14 @@ export interface Stance {
 export declare const stanceDefaultInMs = 250;
 export declare const stanceDefaultOutMs = 300;
 export declare const stanceMaxTransitionMs = 5000;
-/** multiply 允许到 2，add/overwrite 到 ±2，再多基本是写错了。 */
+/** 手写状态允许的值域（add/overwrite 偏移、multiply 倍率）。 */
 export declare const stanceMaxValue = 2;
+/**
+ * 模型自带的 exp3.json 允许的值域。
+ * 比手写宽一档：真实模型里有 `add 2`（例如把某个部件推到底才消失），
+ * 那是作者写死的值，不需要和模型输出同一个上限。
+ */
+export declare const expressionMaxValue = 4;
 /**
  * 解析一段状态。认不出来返回 null；能认出但个别参数坏掉，就丢掉那几个参数
  * （和形状层一致：不因为一个错参数把整段表情扔掉）。

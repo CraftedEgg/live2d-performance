@@ -205,6 +205,11 @@ The stance layer is optional: the acting layer works without it, and `StanceStag
 sink that has `add` (a sink without `multiply` / `set` gets a fallback report instead of a
 guess).
 
+Checked against two real models: whale-girl's 15 expressions and mao_pro's 7 (`exp_01` is
+editor filler — every parameter at `add 0` — and drops out of the catalog). Setting
+`03 脸黑` on a live page moves `PARAM_EXP3` from 0 to 1 and the face visibly darkens; switching
+to `04 脸红` fades the first one out and the second one in.
+
 ## Cache
 
 ```js
@@ -304,7 +309,7 @@ still use this package for validation, mixing and the additive stage.
 node --test
 ```
 
-93 tests cover shape validation, slew limiting, cache, mixer, orchestration, director
+95 tests cover shape validation, slew limiting, cache, mixer, orchestration, director
 parsing, the stage, both Cubism sinks, and the stance layer (envelope, cross-fade, blend
 modes, expression catalog).
 

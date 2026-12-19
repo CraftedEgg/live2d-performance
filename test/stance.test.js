@@ -230,6 +230,38 @@ test('describeCatalog: one line per expression, with names', () => {
   assert.equal(describeCatalog(catalog), 'face_ink: PARAM_EXP3 (3 脸黑) add 1');
 });
 
+test('expressionCatalog: editor filler (add 0, multiply 1) is dropped, real edits stay', () => {
+  // Cubism writes every parameter of the model into an expression file, mostly at 0.
+  const padded = {
+    Parameters: [
+      { Id: 'ParamCheek', Value: 1, Blend: 'Add' },
+      { Id: 'ParamEyeLOpen', Value: 1, Blend: 'Multiply' }, // no-op
+      { Id: 'ParamEyeROpen', Value: 0, Blend: 'Multiply' }, // real: closes the eye
+      { Id: 'ParamAngleX', Value: 0, Blend: 'Add' }, // no-op
+      { Id: 'ParamMouthForm', Value: 0, Blend: 'Overwrite' }, // real: absolute 0
+    ],
+  };
+  const [entry] = expressionCatalog({ files: { 'padded.exp3.json': padded } });
+  assert.deepEqual(
+    entry.params.map((p) => [p.id, p.v, p.blend]),
+    [
+      ['ParamCheek', 1, 'add'],
+      ['ParamEyeROpen', 0, 'multiply'],
+      ['ParamMouthForm', 0, 'overwrite'],
+    ],
+  );
+});
+
+test('expressionCatalog: an expression that only lists filler is skipped entirely', () => {
+  const empty = {
+    Parameters: [
+      { Id: 'ParamCheek', Value: 0, Blend: 'Add' },
+      { Id: 'ParamEyeLOpen', Value: 1, Blend: 'Multiply' },
+    ],
+  };
+  assert.deepEqual(expressionCatalog({ files: { 'empty.exp3.json': empty } }), []);
+});
+
 test('expressionToStance: intensity scales add and multiply, not overwrite', () => {
   const catalog = expressionCatalog({
     model3: MODEL3,

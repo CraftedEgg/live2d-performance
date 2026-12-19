@@ -43,8 +43,14 @@ export interface Stance {
 export const stanceDefaultInMs = 250;
 export const stanceDefaultOutMs = 300;
 export const stanceMaxTransitionMs = 5000;
-/** multiply 允许到 2，add/overwrite 到 ±2，再多基本是写错了。 */
+/** 手写状态允许的值域（add/overwrite 偏移、multiply 倍率）。 */
 export const stanceMaxValue = 2;
+/**
+ * 模型自带的 exp3.json 允许的值域。
+ * 比手写宽一档：真实模型里有 `add 2`（例如把某个部件推到底才消失），
+ * 那是作者写死的值，不需要和模型输出同一个上限。
+ */
+export const expressionMaxValue = 4;
 
 function blendOf(raw: unknown): StanceBlend | null {
   if (raw === undefined || raw === null) return 'add';
@@ -288,9 +294,14 @@ export function parseExpressionFile(raw: unknown): ExpressionParam[] {
     const id = entry.Id;
     const value = Number(entry.Value);
     if (typeof id !== 'string' || id.length === 0) continue;
-    if (!Number.isFinite(value) || Math.abs(value) > stanceMaxValue) continue;
+    if (!Number.isFinite(value) || Math.abs(value) > expressionMaxValue) continue;
     const blend = blendOf(entry.Blend);
     if (blend === null) continue;
+    // Cubism 编辑器导出的表情常常把模型的每个参数都列一遍，没设值的写 0。
+    // add 0 和 multiply 1 都不改变任何东西，留着只会让提示词变长、让读者以为
+    // 它动了这些参数（multiply 0 才是真动作：把眼睛乘成闭着的）。
+    if (blend === 'add' && value === 0) continue;
+    if (blend === 'multiply' && value === 1) continue;
     out.push({ id, v: value, blend });
   }
   return out;
