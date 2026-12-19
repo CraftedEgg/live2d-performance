@@ -8,10 +8,6 @@ TypeScript source, zero runtime dependencies, compiled to plain ESM JavaScript (
 
 [中文说明](README.zh-CN.md)
 
-![demo](docs/demo.gif)
-
-<sub>Recorded on Open-LLM-VTuber's default model (`mao_pro`). First two seconds: the page as it is today (idle + built-in expression / motion assets). Then four seed performances are played through `PerformanceStage` by adding offsets to the model's parameters; the front-end bundle itself is untouched. Full-quality clip: [`docs/demo.mp4`](docs/demo.mp4). How it was recorded: [`docs/capture.md`](docs/capture.md).</sub>
-
 ## What it solves
 
 | Problem | What the layer does |
@@ -166,17 +162,17 @@ hand-written emotion map:
 
 ```js
 const catalog = expressionCatalog({
-  model3,        // mao_pro.model3.json
-  cdi3,          // mao_pro.cdi3.json — parameter display names
-  files: { 'EXP/03 脸黑.exp3.json': faceInkJson, 'EXP/04 脸红.exp3.json': blushJson },
+  model3,        // the model3.json
+  cdi3,          // the cdi3.json — parameter display names
+  files: { 'expressions/face_ink.exp3.json': faceInkJson, 'expressions/blush.exp3.json': blushJson },
 });
 describeCatalog(catalog);
-// face_ink: PARAM_EXP3 (3 脸黑) add 1
+// face_ink: PARAM_EXP3 (switch 3) add 1
 // blush: ParamCheek (Blush) add 1, ParamEyeLSmile (…) add 0.6
 ```
 
-**This is not "the LLM draws a new face".** An `exp3.json` *is* a parameter table —
-whale-girl's "03 脸黑" is literally `PARAM_EXP3 = 1.0, Blend: Add`. So the model can combine
+**This is not "the LLM draws a new face".** An `exp3.json` *is* a parameter table — a whole
+expression can literally be `PARAM_EXP3 = 1.0, Blend: Add`. So the model can combine
 and modulate the parts the model has (`face_ink` + `blush`, at 60%), and it cannot invent
 geometry that does not exist.
 
@@ -205,10 +201,10 @@ The stance layer is optional: the acting layer works without it, and `StanceStag
 sink that has `add` (a sink without `multiply` / `set` gets a fallback report instead of a
 guess).
 
-Checked against two real models: whale-girl's 15 expressions and mao_pro's 7 (`exp_01` is
-editor filler — every parameter at `add 0` — and drops out of the catalog). Setting
-`03 脸黑` on a live page moves `PARAM_EXP3` from 0 to 1 and the face visibly darkens; switching
-to `04 脸红` fades the first one out and the second one in.
+Checked against two real models: 15 expressions in one and 7 in another (one expression was
+editor filler — every parameter at `add 0` — and drops out of the catalog). Setting a
+face-ink switch on a live page moves `PARAM_EXP3` from 0 to 1 and the face visibly darkens;
+switching to another expression fades the first one out and the second one in.
 
 ### Designing a face the model does not have
 
@@ -298,8 +294,7 @@ Pass `logger: (line) => console.log(line)` to the constructor to print each line
 - **Hook point:** `LAppModel.update()` (in `src/renderer/WebSDK/src/lappmodel.ts` of
   `Open-LLM-VTuber-Web`) ends with `this._model.update()`. Additive offsets must be
   applied after the base parameters are written and before that call — wrapping the
-  `CubismModel`'s `update` is enough, which is how the demo above was recorded
-  (verified on the current Web build; ~50 fps).
+  `CubismModel`'s `update` is enough (verified on the current Web build; ~50 fps).
 - **Base parameters already written by the host:** motion, blink, expression, drag,
   breath, physics, lip-sync. The layer adds to them; it never sets absolute values.
 - **Sink:** use `createCubismWebSink(coreModel)` — see the gotcha above.
@@ -353,8 +348,7 @@ modes, expression catalog).
 - Not bound to any character or model. Missing parameters on a model are skipped; use
   `alias` to map to custom parameter ids.
 - Standard parameter names match Cubism 4 (`ParamAngleX`, `ParamEyeLOpen`, …).
-- The demo uses Open-LLM-VTuber's own default model `mao_pro`; its Live2D assets stay
-  under their own license and are not part of this package.
+- This package contains no Live2D model assets.
 
 ## License
 

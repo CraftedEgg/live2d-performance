@@ -8,10 +8,6 @@ TypeScript 源码，零运行时依赖，编译产物是纯 ESM（`dist/`），�
 
 [English](README.md)
 
-![demo](docs/demo.gif)
-
-<sub>录自 Open-LLM-VTuber 的默认模型 `mao_pro`。前两秒是页面现在的样子（待机 + 自带的表达式/动作资源）；之后通过 `PerformanceStage` 播放了四段种子表演，给模型参数叠加偏移。前端 bundle 本身未改。完整清晰版：[`docs/demo.mp4`](docs/demo.mp4)。</sub>
-
 ## 它解决什么
 
 | 问题 | 这一层的做法 |
@@ -161,17 +157,17 @@ stance.update(performance.now());
 
 ```js
 const catalog = expressionCatalog({
-  model3,        // mao_pro.model3.json
-  cdi3,          // mao_pro.cdi3.json —— 参数的人话名
-  files: { 'EXP/03 脸黑.exp3.json': faceInkJson, 'EXP/04 脸红.exp3.json': blushJson },
+  model3,        // model3.json
+  cdi3,          // cdi3.json —— 参数的人话名
+  files: { 'expressions/face_ink.exp3.json': faceInkJson, 'expressions/blush.exp3.json': blushJson },
 });
 describeCatalog(catalog);
-// face_ink: PARAM_EXP3 (3 脸黑) add 1
+// face_ink: PARAM_EXP3 (switch 3) add 1
 // blush: ParamCheek (Blush) add 1, ParamEyeLSmile (…) add 0.6
 ```
 
-**这不是「让 LLM 画一张新脸」。** `exp3.json` 本身就是一张参数表——鲸鱼娘的「03 脸黑」
-就是 `PARAM_EXP3 = 1.0, Blend: Add`。所以模型能组合和调制**模型里已有**的部件
+**这不是「让 LLM 画一张新脸」。** `exp3.json` 本身就是一张参数表——一个表情文件可以就是
+`PARAM_EXP3 = 1.0, Blend: Add`。所以模型能组合和调制**模型里已有**的部件
 （脸黑 + 脸红，强度 60%），造不出模型里没有的图形。
 
 三种混合，对应 Cubism 的三个写参数接口：
@@ -195,9 +191,9 @@ describeCatalog(catalog);
 stance 层是可选的：只有动作层也能用；`StanceStage` 接受任何有 `add` 的 sink（缺
 `multiply` / `set` 时会回报降级，而不是自己猜）。
 
-在真实模型上验证过：鲸鱼娘 15 个表情、mao_pro 7 个（`exp_01` 是编辑器填充——所有参数都是
-`add 0`——会被自动丢掉）。在运行中的页面上切到「03 脸黑」，`PARAM_EXP3` 从 0 变成 1，脸
-确实变暗；再切「04 脸红」，前一个淡出、后一个淡入。
+在真实模型上验证过：两个模型分别有 15 个和 7 个可用表情（其中一个表情是编辑器填充——所有
+参数都是 `add 0`——会被自动丢掉）。在运行中的页面上打开脸黑开关，`PARAM_EXP3` 从 0 变成 1，
+脸确实变暗；再切到另一个表情，前一个淡出、后一个淡入。
 
 ### 设计一个模型里没有的表情
 
@@ -283,7 +279,7 @@ perf.trace   // 最近 32 条 PerformanceTraceEntry
 
 - **挂点**：`LAppModel.update()`（`Open-LLM-VTuber-Web` 的 `src/renderer/WebSDK/src/lappmodel.ts`）
   最后是 `this._model.update()`。加性偏移必须在基础参数写完、这次调用之前加上——包住
-  CubismModel 的 `update` 即可，上面的演示就是这么录的（在当前 Web 构建上验证，约 50fps）。
+  CubismModel 的 `update` 即可（在当前 Web 构建上验证，约 50fps）。
 - **宿主每帧已经写好的基础参数**：动作、眨眼、表情、拖拽、呼吸、物理、口型。本层只做加法，
   不设绝对值。
 - **sink**：用 `createCubismWebSink(coreModel)`，见上面的坑。
@@ -334,8 +330,7 @@ stance 层（包络、交叉淡化、三种混合、表情表生成）。
 - 只负责表演层：不含 LLM HTTP 客户端、不含 UI、不含存储。
 - 不绑定任何角色或模型。模型缺的参数会被跳过；可用 `alias` 映射到自定义参数 id。
 - 标准参数名和 Cubism 4 的 `ParamAngleX`、`ParamEyeLOpen` 等一致。
-- 演示用的是 Open-LLM-VTuber 自带的默认模型 `mao_pro`；它的 Live2D 素材有各自的许可，
-  不随本包分发。
+- 本包不含任何 Live2D 模型素材。
 
 ## 许可
 
