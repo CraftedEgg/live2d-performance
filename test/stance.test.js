@@ -169,7 +169,7 @@ test('StanceStage: a sink without multiply/set reports the fallback instead of g
 
 // ── expressionCatalog ────────────────────────────────────────────────────
 
-// Real shape: whale-girl's "03 脸黑" is one parameter pushed to 1.
+// Real shape: a face-ink expression is one parameter pushed to 1.
 const FACE_INK = { Type: 'Live2D Expression', Parameters: [{ Id: 'PARAM_EXP3', Value: 1.0, Blend: 'Add' }] };
 const BLUSH = {
   Type: 'Live2D Expression',
@@ -181,14 +181,14 @@ const BLUSH = {
 const MODEL3 = {
   FileReferences: {
     Expressions: [
-      { Name: 'face_ink', File: 'EXP/03 脸黑.exp3.json' },
-      { Name: 'blush', File: 'EXP/04 脸红.exp3.json' },
+      { Name: 'face_ink', File: 'export/face-ink.exp3.json' },
+      { Name: 'blush', File: 'export/blush.exp3.json' },
     ],
   },
 };
 const CDI3 = {
   Parameters: [
-    { Id: 'PARAM_EXP3', Name: '3 脸黑', GroupId: 'ParamGroup4' },
+    { Id: 'PARAM_EXP3', Name: '3 face ink', GroupId: 'ParamGroup4' },
     { Id: 'ParamCheek', Name: 'Blush', GroupId: 'ParamGroupFace' },
   ],
 };
@@ -197,7 +197,7 @@ test('readParameterNames: id → human name and group', () => {
   const names = readParameterNames(CDI3);
   assert.equal(names.ParamCheek.name, 'Blush');
   assert.equal(names.ParamCheek.group, 'ParamGroupFace');
-  assert.equal(names.PARAM_EXP3.name, '3 脸黑');
+  assert.equal(names.PARAM_EXP3.name, '3 face ink');
   assert.deepEqual(readParameterNames(null), {});
 });
 
@@ -205,11 +205,11 @@ test('expressionCatalog: reads declared expressions and resolves labels', () => 
   const catalog = expressionCatalog({
     model3: MODEL3,
     cdi3: CDI3,
-    files: { 'EXP/03 脸黑.exp3.json': FACE_INK, 'EXP/04 脸红.exp3.json': BLUSH },
+    files: { 'export/face-ink.exp3.json': FACE_INK, 'export/blush.exp3.json': BLUSH },
   });
   assert.equal(catalog.length, 2);
   assert.equal(catalog[0].id, 'face_ink');
-  assert.equal(catalog[0].labels.PARAM_EXP3, '3 脸黑');
+  assert.equal(catalog[0].labels.PARAM_EXP3, '3 face ink');
   assert.equal(catalog[1].params.length, 2);
   assert.equal(catalog[1].labels.ParamCheek, 'Blush');
 });
@@ -224,14 +224,14 @@ test('expressionCatalog: skips expressions whose file is missing or empty', () =
   const catalog = expressionCatalog({
     model3: MODEL3,
     cdi3: CDI3,
-    files: { 'EXP/04 脸红.exp3.json': BLUSH },
+    files: { 'export/blush.exp3.json': BLUSH },
   });
   assert.deepEqual(catalog.map((e) => e.id), ['blush']);
 });
 
 test('describeCatalog: one line per expression, with names', () => {
-  const catalog = expressionCatalog({ model3: MODEL3, cdi3: CDI3, files: { 'EXP/03 脸黑.exp3.json': FACE_INK } });
-  assert.equal(describeCatalog(catalog), 'face_ink: PARAM_EXP3 (3 脸黑) add 1');
+  const catalog = expressionCatalog({ model3: MODEL3, cdi3: CDI3, files: { 'export/face-ink.exp3.json': FACE_INK } });
+  assert.equal(describeCatalog(catalog), 'face_ink: PARAM_EXP3 (3 face ink) add 1');
 });
 
 test('expressionCatalog: editor filler (add 0, multiply 1) is dropped, real edits stay', () => {
@@ -271,8 +271,8 @@ test('expressionToStance: intensity scales add and multiply, not overwrite', () 
     model3: MODEL3,
     cdi3: CDI3,
     files: {
-      'EXP/03 脸黑.exp3.json': FACE_INK,
-      'EXP/04 脸红.exp3.json': { Parameters: [{ Id: 'Shade', Value: 0.5, Blend: 'Multiply' }, { Id: 'Solid', Value: 1, Blend: 'Overwrite' }] },
+      'export/face-ink.exp3.json': FACE_INK,
+      'export/blush.exp3.json': { Parameters: [{ Id: 'Shade', Value: 0.5, Blend: 'Multiply' }, { Id: 'Solid', Value: 1, Blend: 'Overwrite' }] },
     },
   });
   const ink = expressionToStance(catalog[0], 0.5);
