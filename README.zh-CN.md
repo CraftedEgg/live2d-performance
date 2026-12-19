@@ -200,11 +200,12 @@ const sink = createCubismWebSink(core);
 /* 挂一个会调 sink 的 PerformanceStage，并让它跑在 core.update() 之前 */
 ```
 
-### DSH Go（Flutter + WebView）
+### 其他宿主（WebView、Electron、测试）
 
-DSH Go 的舞台也是 WebView 里的脚本：把 `stage.js` 换成 `PerformanceStage`，喂同样的
-`stage.play(message)` 节拍即可。Dart 侧目前还有一份缓存/导演/编排的参考实现；把这三块
-搬到 WebView，就能和本项目共用这个库。
+舞台层不假设页面长什么样。任何持有 Cubism Web 模型的前端都可以把 `PerformanceStage`
+挂到自己的更新循环里，喂 `stage.play(beats)`。缓存和导演都是纯数据，所以逻辑不在页面里
+的宿主（手机 WebView 桥、Electron 主进程、无头测试）可以保留自己的编排，只借这个包做
+校验、混合和加性舞台。
 
 ## 仓库里有什么
 

@@ -206,12 +206,13 @@ const sink = createCubismWebSink(core);
 /* attach a PerformanceStage that calls sink and runs right before core.update() */
 ```
 
-### DSH Go (Flutter + WebView)
+### Other hosts (WebView, Electron, tests)
 
-DSH Go's stage is a WebView script too: replace its `stage.js` with `PerformanceStage` and
-feed it the same `stage.play(message)` beats. The Dart side currently carries a reference
-implementation of cache / director / orchestration; moving those to the WebView lets both
-projects share this library unchanged.
+Nothing in the stage assumes a particular page. Any host that owns a Cubism Web model can
+attach `PerformanceStage` to its own update loop and feed it `stage.play(beats)`. The cache
+and director are plain data, so a host whose logic lives outside the page (a mobile WebView
+bridge, an Electron main process, a headless test harness) can keep its own orchestration and
+still use this package for validation, mixing and the additive stage.
 
 ## What is in the box
 

@@ -2,8 +2,8 @@
 // 加性偏移，交给宿主的 sink 加到 Live2D 参数上。
 //
 // 这一层和框架无关：它只认「beat = {at, ms, tracks}」这个格式，以及一个
-// apply(param, nativeOffset) 回调。DSH Go 的 stage.js、OLV 的 Cubism Web
-// 前端各自接自己的 sink 即可。
+// apply(param, nativeOffset) 回调。宿主（任何持有 Cubism Web 模型的前端）
+// 各自接自己的 sink 即可，库里不假设页面长什么样。
 //
 // 偏移是加性的：最终值 = 基础值 + 偏移。基础值（表情、眨眼、口型、物理）
 // 由宿主每帧决定，所以本层必须在宿主写完之后、渲染之前调用。
