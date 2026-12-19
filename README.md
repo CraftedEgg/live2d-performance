@@ -10,7 +10,7 @@ TypeScript source, zero runtime dependencies, compiled to plain ESM JavaScript (
 
 ![demo](docs/demo.gif)
 
-<sub>Recorded on Open-LLM-VTuber's default model (`mao_pro`). First two seconds: the page as it is today (idle + built-in expression / motion assets). Then four seed performances are played through `PerformanceStage` by adding offsets to the model's parameters; the front-end bundle itself is untouched. Full-quality clip: [`docs/demo.mp4`](docs/demo.mp4).</sub>
+<sub>Recorded on Open-LLM-VTuber's default model (`mao_pro`). First two seconds: the page as it is today (idle + built-in expression / motion assets). Then four seed performances are played through `PerformanceStage` by adding offsets to the model's parameters; the front-end bundle itself is untouched. Full-quality clip: [`docs/demo.mp4`](docs/demo.mp4). How it was recorded: [`docs/capture.md`](docs/capture.md).</sub>
 
 ## What it solves
 
