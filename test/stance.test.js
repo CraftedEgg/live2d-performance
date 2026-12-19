@@ -96,6 +96,16 @@ test('StanceStage: fades in, holds, and stops when cleared', () => {
   assert.deepEqual(sink.calls, [], 'fully faded out, nothing applied');
 });
 
+test('parseStance: per-parameter weight survives and out-of-range weight is rejected', () => {
+  const s = parseStance({
+    params: {
+      Good: { v: 1, blend: 'overwrite', weight: 0.4 },
+      Bad: { v: 1, blend: 'overwrite', weight: 2 },
+    },
+  });
+  assert.deepEqual(s.params, { Good: { v: 1, blend: 'overwrite', weight: 0.4 } });
+});
+
 test('StanceStage: replacing cross-fades instead of dropping to zero first', () => {
   const sink = recordingSink();
   const stage = new StanceStage({ apply: sink });
@@ -130,6 +140,72 @@ test('StanceStage: reset drops everything immediately', () => {
   stage.update(100);
   assert.deepEqual(sink.calls, []);
   assert.equal(stage.current, null);
+});
+
+test('StanceStage: a shared additive parameter is interpolated once, even when in and out differ', () => {
+  const sink = recordingSink();
+  const stage = new StanceStage({ apply: sink });
+  stage.set(parseStance({ in: 0, out: 300, params: { ParamCheek: 1 } }), 0);
+  stage.update(1);
+  assert.deepEqual(sink.calls, [['add', 'ParamCheek', 1]]);
+
+  sink.calls.length = 0;
+  stage.set(parseStance({ in: 100, out: 0, params: { ParamCheek: 0.2 }, name: 'b' }), 1000);
+  stage.update(1050);
+  assert.deepEqual(sink.calls, [['add', 'ParamCheek', 0.6]], 'one interpolated write, not old + new weights');
+
+  sink.calls.length = 0;
+  stage.update(1100);
+  assert.deepEqual(sink.calls, [['add', 'ParamCheek', 0.2]]);
+  assert.equal(stage.transitioning, false);
+});
+
+test('StanceStage: a shared overwrite parameter is interpolated once and never leaks the base', () => {
+  const sink = recordingSink();
+  const stage = new StanceStage({ apply: sink });
+  stage.set(parseStance({ in: 0, out: 500, params: { Over: { v: 0, blend: 'overwrite' } } }), 0);
+  stage.update(1);
+  assert.deepEqual(sink.calls, [['set', 'Over', 0, 1]]);
+
+  sink.calls.length = 0;
+  stage.set(parseStance({ in: 100, out: 500, params: { Over: { v: 1, blend: 'overwrite' } } }), 1000);
+  stage.update(1050);
+  assert.deepEqual(sink.calls, [['set', 'Over', 0.5, 1]], 'half way, one set with the interpolated target');
+
+  sink.calls.length = 0;
+  stage.update(1100);
+  assert.deepEqual(sink.calls, [['set', 'Over', 1, 1]]);
+});
+
+test('StanceStage: a shared multiply parameter interpolates its factor once', () => {
+  const sink = recordingSink();
+  const stage = new StanceStage({ apply: sink });
+  stage.set(parseStance({ in: 0, params: { Shade: { v: 0.5, blend: 'multiply' } } }), 0);
+  stage.update(1);
+  assert.deepEqual(sink.calls, [['multiply', 'Shade', 0.5, 1]]);
+
+  sink.calls.length = 0;
+  stage.set(parseStance({ in: 100, params: { Shade: { v: 2, blend: 'multiply' } } }), 1000);
+  stage.update(1050);
+  assert.deepEqual(sink.calls, [['multiply', 'Shade', 1.25, 1]]);
+});
+
+test('StanceStage: a blend change falls back to two weighted writes', () => {
+  const sink = recordingSink();
+  const stage = new StanceStage({ apply: sink });
+  stage.set(parseStance({ in: 0, out: 300, params: { ParamCheek: 1 } }), 0);
+  stage.update(1);
+
+  sink.calls.length = 0;
+  stage.set(
+    parseStance({ in: 100, params: { ParamCheek: { v: 0, blend: 'overwrite' } } }),
+    1000,
+  );
+  stage.update(1050);
+  assert.deepEqual(sink.calls, [
+    ['add', 'ParamCheek', 0.5],
+    ['set', 'ParamCheek', 0, 0.5],
+  ]);
 });
 
 test('StanceStage: add / multiply / overwrite reach the matching sink method', () => {
@@ -266,23 +342,78 @@ test('expressionCatalog: an expression that only lists filler is skipped entirel
   assert.deepEqual(expressionCatalog({ files: { 'empty.exp3.json': empty } }), []);
 });
 
-test('expressionToStance: intensity scales add and multiply, not overwrite', () => {
+test('expressionToStance: intensity scales add, scales multiply and weights overwrite', () => {
   const catalog = expressionCatalog({
     model3: MODEL3,
     cdi3: CDI3,
     files: {
       'export/face-ink.exp3.json': FACE_INK,
-      'export/blush.exp3.json': { Parameters: [{ Id: 'Shade', Value: 0.5, Blend: 'Multiply' }, { Id: 'Solid', Value: 1, Blend: 'Overwrite' }] },
+      'export/blush.exp3.json': {
+        Parameters: [
+          { Id: 'ParamCheek', Value: 1, Blend: 'Add' },
+          { Id: 'Shade', Value: 0.5, Blend: 'Multiply' },
+          { Id: 'Solid', Value: 1, Blend: 'Overwrite' },
+        ],
+      },
     },
   });
   const ink = expressionToStance(catalog[0], 0.5);
-  assert.equal(ink.params.PARAM_EXP3.v, 0.5);
+  assert.equal(ink.params.PARAM_EXP3.v, 1, 'a named expression switch stays fully on');
   assert.equal(ink.name, 'face_ink');
 
   const mixed = expressionToStance(catalog[1], 0.5);
+  assert.equal(mixed.params.ParamCheek.v, 0.5, 'add offset is scaled');
   assert.equal(mixed.params.Shade.blend, 'multiply');
   assert.equal(mixed.params.Shade.v, 0.75, '1 + (0.5-1)*0.5');
-  assert.deepEqual(mixed.params.Solid, { v: 1, blend: 'overwrite' });
+  assert.deepEqual(mixed.params.Solid, { v: 1, blend: 'overwrite', weight: 0.5 });
+});
+
+test('expressionToStance: a switch stays 0/1; intensity never produces a half-open switch', () => {
+  const [entry] = expressionCatalog({
+    cdi3: {
+      Parameters: [
+        { Id: 'ParamEyeEffect', Name: 'Eye Effect_Toggle' },
+        { Id: 'ParamFaceInkOn', Name: 'Face Ink_Display' },
+        { Id: 'PARAM_EXP3', Name: '3 face ink' },
+        { Id: 'ParamCheek', Name: 'Blush' },
+      ],
+    },
+    files: {
+      'switches.exp3.json': {
+        Parameters: [
+          { Id: 'ParamEyeEffect', Value: 1, Blend: 'Add' },
+          { Id: 'ParamFaceInkOn', Value: 1, Blend: 'Overwrite' },
+          { Id: 'PARAM_EXP3', Value: 1, Blend: 'Add' },
+          { Id: 'ParamCheek', Value: 1, Blend: 'Add' },
+        ],
+      },
+    },
+  });
+
+  const partial = expressionToStance(entry, 0.6);
+  assert.deepEqual(partial.params.ParamEyeEffect, { v: 1 });
+  assert.deepEqual(partial.params.ParamFaceInkOn, { v: 1, blend: 'overwrite' });
+  assert.deepEqual(partial.params.PARAM_EXP3, { v: 1 });
+  assert.ok(Math.abs(partial.params.ParamCheek.v - 0.6) < 1e-9);
+
+  const zero = expressionToStance(entry, 0);
+  assert.deepEqual(zero.params.ParamEyeEffect, { v: 0 });
+  assert.deepEqual(zero.params.ParamFaceInkOn, { v: 1, blend: 'overwrite', weight: 0 });
+  assert.deepEqual(zero.params.PARAM_EXP3, { v: 0 });
+  assert.equal(zero.params.ParamCheek.v, 0);
+});
+
+test('expressionToStance: overwrite intensity reaches the sink as set weight', () => {
+  const [entry] = expressionCatalog({
+    files: { 'solid.exp3.json': { Parameters: [{ Id: 'Solid', Value: 1, Blend: 'Overwrite' }] } },
+  });
+  const stance = expressionToStance(entry, 0.5);
+  stance.in = 0;
+  const sink = recordingSink();
+  const stage = new StanceStage({ apply: sink });
+  stage.set(stance, 0);
+  stage.update(1);
+  assert.deepEqual(sink.calls, [['set', 'Solid', 1, 0.5]]);
 });
 
 // ── createCubismStanceSink ───────────────────────────────────────────────

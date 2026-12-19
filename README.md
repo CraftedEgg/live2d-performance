@@ -184,15 +184,18 @@ Three blends, one per Cubism write call:
 | `multiply` | `multiplyParameterValueById(id, v, env)` | scale — colours, shading |
 | `overwrite` | `setParameterValueById(id, v, env)` | absolute value; the SDK lerps by `env` |
 
-`env` is the envelope: fade in, hold at 1, fade out. Replacing a stance cross-fades — the old
-one starts leaving while the new one enters — so a faded expression never dips to zero in
-between.
+`env` is the envelope: fade in, hold at 1, fade out. `intensity` scales `add` offsets and
+`multiply` factors; for `overwrite` it becomes the write weight, so the target stays absolute
+while the blend is scaled. Replacing a stance cross-fades with one progress (the new stance's
+`in`): a parameter both stances set is interpolated and written once — so shared values do not
+pulse, and an overwrite does not leak the base — while a blend change falls back to two
+weighted writes.
 
 Two caveats worth knowing:
 
 - **Switch parameters are 0/1.** `PARAM_EXP3`, `ParamFaceInkOn` and friends drive part
-  visibility. `add 0.5` gives a half-open switch, which can look like a rendering bug. Keep
-  the `Blend` from the original file and only scale `add` / `multiply` by intensity.
+  visibility. A fractional intensity would leave them half-open, so switches stay 0 or 1
+  (zero intensity drops them). Keep the `Blend` from the original file.
 - **Expressions and acting fight over the same parameters.** An expression that moves the
   brows and a performance that also moves the brows will stack. Give the expression the
   parameter and let the beat yield, or scale the beat down while a stance is held.
@@ -338,9 +341,9 @@ still use this package for validation, mixing and the additive stage.
 node --test
 ```
 
-95 tests cover shape validation, slew limiting, cache, mixer, orchestration, director
+113 tests cover shape validation, slew limiting, cache, mixer, orchestration, director
 parsing, the stage, both Cubism sinks, and the stance layer (envelope, cross-fade, blend
-modes, expression catalog).
+modes, intensity, expression catalog).
 
 ## Limits / notes
 

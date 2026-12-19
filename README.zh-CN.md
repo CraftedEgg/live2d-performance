@@ -178,13 +178,16 @@ describeCatalog(catalog);
 | `multiply` | `multiplyParameterValueById(id, v, env)` | 倍率，颜色、明暗 |
 | `overwrite` | `setParameterValueById(id, v, env)` | 绝对值，SDK 按 `env` 做 lerp |
 
-`env` 是包络：淡入、保持为 1、淡出。替换表情时是交叉淡化——旧的开始退出、新的同时进入，
-所以中间不会先掉回 0。
+`env` 是包络：淡入、保持为 1、淡出。`intensity` 缩放 `add` 的偏移和 `multiply` 的倍率；
+对 `overwrite` 它变成写入权重，目标值保持绝对值，只缩混合比例。替换表情时只用一个进度
+（新状态的 `in`）交叉淡化：两边都设置的参数先插值、只写一次，所以共享值不会脉冲、overwrite
+也不会漏出底色；两边混合方式不同时才退回两段带权重的写入。
 
 两个要知道的坑：
 
-- **开关参数只有 0/1。** `PARAM_EXP3`、`ParamFaceInkOn` 这类控制部件显隐，`add 0.5` 会得到
-  半开状态，看着像渲染 bug。混合方式照抄原文件的 `Blend`，强度只缩放 `add` / `multiply`。
+- **开关参数只有 0/1。** `PARAM_EXP3`、`ParamFaceInkOn` 这类控制部件显隐，半开状态看着像
+  渲染 bug。开关不参与强度缩放：强度大于 0 时保持 0/1，强度为 0 时整个效果不生效。
+  混合方式照抄原文件的 `Blend`。
 - **表情和动作会抢同一个参数。** 表情动了眉毛、动作又去动眉毛，会叠加过头。要么表情占住
   该参数、让动作让路，要么在保持表情时把动作强度压下来。
 
@@ -322,8 +325,8 @@ const sink = createCubismWebSink(core);
 node --test
 ```
 
-95 个用例，覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台、两种 Cubism sink，以及
-stance 层（包络、交叉淡化、三种混合、表情表生成）。
+113 个用例，覆盖形状校验、限速、缓存、混合、编排、导演解析、舞台、两种 Cubism sink，以及
+stance 层（包络、交叉淡化、三种混合、强度、表情表生成）。
 
 ## 边界 / 说明
 

@@ -20,6 +20,11 @@ export type StanceBlend = 'add' | 'multiply' | 'overwrite';
 export interface StanceParamValue {
   v: number;
   blend?: StanceBlend;
+  /**
+   * 这个参数自己的权重 0..1，会和淡入淡出包络相乘。默认 1。
+   * 给 overwrite 的强度用：只缩放写入权重，不缩放目标值本身。
+   */
+  weight?: number;
 }
 
 export interface StanceInit {
@@ -85,6 +90,7 @@ export function parseStance(raw: unknown): Stance | null {
     if (param === 'in' || param === 'out' || param === 'name') continue;
     let v: number | null = null;
     let blend: StanceBlend | null = 'add';
+    let weight = 1;
     if (typeof value === 'number') {
       v = Number.isFinite(value) ? value : null;
     } else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
@@ -92,9 +98,16 @@ export function parseStance(raw: unknown): Stance | null {
       const n = Number(entry.v);
       v = Number.isFinite(n) ? n : null;
       blend = blendOf(entry.blend);
+      if (entry.weight !== undefined) {
+        const w = Number(entry.weight);
+        weight = Number.isFinite(w) && w >= 0 && w <= 1 ? w : NaN;
+      }
     }
-    if (v === null || blend === null || Math.abs(v) > stanceMaxValue) continue;
-    params[param] = blend === 'add' ? { v } : { v, blend };
+    if (v === null || blend === null || !Number.isFinite(weight) || Math.abs(v) > stanceMaxValue) continue;
+    const parsed: StanceParamValue = { v };
+    if (blend !== 'add') parsed.blend = blend;
+    if (weight !== 1) parsed.weight = weight;
+    params[param] = parsed;
     kept++;
   }
   if (kept === 0) return null;
@@ -200,22 +213,34 @@ export class StanceStage {
 
   /**
    * 每帧调用一次，位置和动作层一样：宿主写完基础参数之后、渲染之前。
+   *
+   * 换表情只用一个进度：旧状态和新状态在同一个参数上必须只写一次，
+   * 否则同一目标会被两段包络叠起来（add 过冲、overwrite 漏出底色）。
    */
   update(nowMs: number = this._now()): void {
     const leaving = this._leaving;
+    const current = this._current;
     if (leaving !== null) {
-      const env = this._envelope(leaving, nowMs);
+      if (current !== null) {
+        // 从 A 换到 B：以 B 的 in 为交叉淡化时长，旧状态的新状态共用一个权重。
+        const w = this._progress(current, nowMs);
+        this._applyTransition(leaving.stance, current.stance, w);
+        if (w >= 1) this._leaving = null;
+        return;
+      }
+      const env = this._progress(leaving, nowMs);
       if (env <= 0) this._leaving = null;
       else this._applyStance(leaving.stance, env);
+      return;
     }
-    const current = this._current;
     if (current !== null) {
-      const env = this._envelope(current, nowMs);
+      const env = this._progress(current, nowMs);
       if (env > 0) this._applyStance(current.stance, env);
     }
   }
 
-  private _envelope(active: Active, nowMs: number): number {
+  /** 进入时是淡入进度，离开时是淡出后的剩余权重。 */
+  private _progress(active: Active, nowMs: number): number {
     const { stance, enterMs, exitMs } = active;
     if (exitMs !== null) {
       if (stance.out <= 0) return 0;
@@ -226,17 +251,82 @@ export class StanceStage {
   }
 
   private _applyStance(stance: Stance, env: number): void {
-    for (const [param, { v, blend = 'add' }] of Object.entries(stance.params)) {
-      if (blend === 'add') {
-        this._apply.add(param, v * env);
-      } else if (blend === 'multiply') {
-        if (typeof this._apply.multiply === 'function') this._apply.multiply(param, v, env);
-        else this._fallback(param, blend);
-      } else if (typeof this._apply.set === 'function') {
-        this._apply.set(param, v, env);
-      } else {
-        this._fallback(param, blend);
+    for (const [param, value] of Object.entries(stance.params)) {
+      this._applyParam(param, value, env);
+    }
+  }
+
+  private _applyParam(param: string, value: StanceParamValue, weight: number): void {
+    const blend = value.blend ?? 'add';
+    const w = weight * (value.weight ?? 1);
+    if (w <= 0) return;
+    if (blend === 'add') {
+      if (value.v !== 0) this._apply.add(param, value.v * w);
+    } else if (blend === 'multiply') {
+      if (typeof this._apply.multiply === 'function') this._apply.multiply(param, value.v, w);
+      else this._fallback(param, blend);
+    } else if (typeof this._apply.set === 'function') {
+      this._apply.set(param, value.v, w);
+    } else {
+      this._fallback(param, blend);
+    }
+  }
+
+  /**
+   * 两个状态之间按一个进度 w 交叉。共享参数在混合方式相同时先把目标插值，
+   * 再只写一次；混合方式不同才退回两段权重叠加。
+   */
+  private _applyTransition(oldStance: Stance, newStance: Stance, w: number): void {
+    const wOld = 1 - w;
+    const names = new Set([...Object.keys(oldStance.params), ...Object.keys(newStance.params)]);
+    for (const param of names) {
+      const oldValue = oldStance.params[param];
+      const newValue = newStance.params[param];
+      if (oldValue === undefined) {
+        this._applyParam(param, newValue, w);
+        continue;
       }
+      if (newValue === undefined) {
+        this._applyParam(param, oldValue, wOld);
+        continue;
+      }
+      const oldBlend = oldValue.blend ?? 'add';
+      const newBlend = newValue.blend ?? 'add';
+      if (oldBlend !== newBlend) {
+        this._applyParam(param, oldValue, wOld);
+        this._applyParam(param, newValue, w);
+        continue;
+      }
+      this._applyBetween(param, oldValue, newValue, oldBlend, w);
+    }
+  }
+
+  private _applyBetween(
+    param: string,
+    oldValue: StanceParamValue,
+    newValue: StanceParamValue,
+    blend: StanceBlend,
+    w: number,
+  ): void {
+    const oldWeight = oldValue.weight ?? 1;
+    const newWeight = newValue.weight ?? 1;
+    if (blend === 'add') {
+      // add 没有权重参数，只能把权重折算进偏移量。
+      const v = oldValue.v * oldWeight * (1 - w) + newValue.v * newWeight * w;
+      if (v !== 0) this._apply.add(param, v);
+    } else if (blend === 'multiply') {
+      // multiply 带权重，把两边实际生效的倍率先算出来再插值。
+      const oldFactor = 1 + (oldValue.v - 1) * oldWeight;
+      const newFactor = 1 + (newValue.v - 1) * newWeight;
+      const factor = oldFactor * (1 - w) + newFactor * w;
+      if (typeof this._apply.multiply === 'function') this._apply.multiply(param, factor, 1);
+      else this._fallback(param, blend);
+    } else {
+      const v = oldValue.v * (1 - w) + newValue.v * w;
+      const weight = oldWeight * (1 - w) + newWeight * w;
+      if (weight <= 0) return;
+      if (typeof this._apply.set === 'function') this._apply.set(param, v, weight);
+      else this._fallback(param, blend);
     }
   }
 
@@ -370,14 +460,36 @@ export function describeCatalog(catalog: ExpressionEntry[]): string {
   return lines.join('\n');
 }
 
-/** 把一个表情变成一段状态；intensity 缩放 add/multiply 的幅度。 */
+/** 把一个表情变成一段状态；intensity 缩放 add/multiply 的幅度、overwrite 的写入权重。 */
 export function expressionToStance(entry: ExpressionEntry, intensity = 1): Stance | null {
   const params: Record<string, StanceParamValue> = {};
   const k = Number.isFinite(intensity) ? Math.max(0, Math.min(1, intensity)) : 1;
   for (const param of entry.params) {
-    if (param.blend === 'add') params[param.id] = { v: param.v * k };
-    else if (param.blend === 'multiply') params[param.id] = { v: 1 + (param.v - 1) * k, blend: 'multiply' };
-    else params[param.id] = { v: param.v, blend: 'overwrite' };
+    const label = entry.labels[param.id] ?? '';
+    if (looksSwitchNames(param.id, label)) {
+      // 开关只有 0/1。强度低到 0 时整个效果不生效；只要开着，就给完整的 0/1，
+      // 否则会出现半开部件（渲染 bug 的观感）。
+      if (param.blend === 'add') {
+        params[param.id] = { v: k > 0 ? snapSwitch(param.v) : 0 };
+      } else if (param.blend === 'multiply') {
+        params[param.id] = { v: k > 0 ? (Math.abs(param.v) >= 0.5 ? 1 : 0) : 1, blend: 'multiply' };
+      } else if (k > 0) {
+        params[param.id] = { v: snapSwitch(param.v), blend: 'overwrite' };
+      } else {
+        params[param.id] = { v: snapSwitch(param.v), blend: 'overwrite', weight: 0 };
+      }
+      continue;
+    }
+    if (param.blend === 'add') {
+      params[param.id] = { v: param.v * k };
+    } else if (param.blend === 'multiply') {
+      params[param.id] = { v: 1 + (param.v - 1) * k, blend: 'multiply' };
+    } else {
+      // overwrite 的目标值是绝对值，缩放它会改变含义。强度改成写入权重。
+      params[param.id] = k === 1
+        ? { v: param.v, blend: 'overwrite' }
+        : { v: param.v, blend: 'overwrite', weight: k };
+    }
   }
   return {
     params,
@@ -487,9 +599,20 @@ export function describeParams(
   return lines.join('\n');
 }
 
+/** 参数名或显示名看起来像开关（0/1 部件显隐）。 */
+function looksSwitchNames(id: string, name: string): boolean {
+  if (/^PARAM_EXP\d+$/i.test(id)) return true;
+  return /On$|Display|Effect|Toggle/i.test(`${id} ${name}`);
+}
+
 /** 开关型参数（0/1），例如 FaceInkOn、Eyes_Effect。 */
 function looksSwitch(info: ParameterInfo): boolean {
-  return /On$|Display|Effect|Toggle/i.test(`${info.id} ${info.name}`);
+  return looksSwitchNames(info.id, info.name);
+}
+
+/** 把开关的目标吸附到 -1 / 0 / 1，避免半开。 */
+function snapSwitch(v: number): number {
+  return Math.abs(v) >= 0.5 ? Math.sign(v) : 0;
 }
 
 /** 左右对称参数的另一侧；找不到返回 null。 */
@@ -563,7 +686,7 @@ export function composeStance(input: ComposeInput, context: ComposeContext): Com
       }
       explicit.add(id);
       if (info !== undefined && looksSwitch(info) && value.v !== 0 && value.v !== 1) {
-        const rounded = value.v > 0.5 ? 1 : 0;
+        const rounded = snapSwitch(value.v);
         notes.push(`${id} is a switch, ${value.v} -> ${rounded}`);
         params[id] = { v: rounded };
         continue;

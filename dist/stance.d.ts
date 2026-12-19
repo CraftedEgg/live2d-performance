@@ -4,6 +4,11 @@ export type StanceBlend = 'add' | 'multiply' | 'overwrite';
 export interface StanceParamValue {
     v: number;
     blend?: StanceBlend;
+    /**
+     * 这个参数自己的权重 0..1，会和淡入淡出包络相乘。默认 1。
+     * 给 overwrite 的强度用：只缩放写入权重，不缩放目标值本身。
+     */
+    weight?: number;
 }
 export interface StanceInit {
     params: Record<string, number | StanceParamValue>;
@@ -72,10 +77,21 @@ export declare class StanceStage {
     reset(): void;
     /**
      * 每帧调用一次，位置和动作层一样：宿主写完基础参数之后、渲染之前。
+     *
+     * 换表情只用一个进度：旧状态和新状态在同一个参数上必须只写一次，
+     * 否则同一目标会被两段包络叠起来（add 过冲、overwrite 漏出底色）。
      */
     update(nowMs?: number): void;
-    private _envelope;
+    /** 进入时是淡入进度，离开时是淡出后的剩余权重。 */
+    private _progress;
     private _applyStance;
+    private _applyParam;
+    /**
+     * 两个状态之间按一个进度 w 交叉。共享参数在混合方式相同时先把目标插值，
+     * 再只写一次；混合方式不同才退回两段权重叠加。
+     */
+    private _applyTransition;
+    private _applyBetween;
     private _fallback;
 }
 /** exp3.json 里的一条参数。 */
@@ -120,7 +136,7 @@ export declare function expressionCatalog({ model3, cdi3, files }: CatalogInput)
  * 一条一行：`face_ink — PARAM_EXP3 (3 ...) = 1`
  */
 export declare function describeCatalog(catalog: ExpressionEntry[]): string;
-/** 把一个表情变成一段状态；intensity 缩放 add/multiply 的幅度。 */
+/** 把一个表情变成一段状态；intensity 缩放 add/multiply 的幅度、overwrite 的写入权重。 */
 export declare function expressionToStance(entry: ExpressionEntry, intensity?: number): Stance | null;
 /** 一个可选参数。 */
 export interface ParameterInfo {
