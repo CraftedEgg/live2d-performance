@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 
 import {
   StanceStage,
+  composeStance,
   describeCatalog,
+  describeParams,
   expressionCatalog,
   expressionToStance,
+  mirrorId,
+  paramCatalog,
   parseStance,
   readParameterNames,
 } from '../dist/stance.js';
@@ -306,4 +310,144 @@ test('createCubismStanceSink: a model with only add exposes only add', () => {
   assert.equal(typeof sink.add, 'function');
   assert.equal(sink.multiply, undefined);
   assert.equal(sink.set, undefined);
+});
+
+// ── composeStance：基座 + 调制 ────────────────────────────────────────────
+
+const PARAM_CDI3 = {
+  Parameters: [
+    { Id: 'ParamAngleX', Name: 'Angle_X', GroupId: 'ParamGroupFace' },
+    { Id: 'ParamCheek', Name: 'Blush', GroupId: 'ParamGroupFace' },
+    { Id: 'ParamFaceInkOn', Name: 'Face Ink_Display', GroupId: 'ParamGroupFace' },
+    { Id: 'ParamEyeLOpen', Name: 'Eye L_Open', GroupId: 'ParamGroupEyes' },
+    { Id: 'ParamEyeROpen', Name: 'Eye R_Open', GroupId: 'ParamGroupEyes' },
+    { Id: 'ParamEyeLSmile', Name: 'Eye L_Smile', GroupId: 'ParamGroupEyes' },
+    { Id: 'ParamEyeRSmile', Name: 'Eye R_Smile', GroupId: 'ParamGroupEyes' },
+    { Id: 'ParamBrowLY', Name: 'Eyebrow L_Y', GroupId: 'ParamGroupBrows' },
+    { Id: 'ParamBrowRY', Name: 'Eyebrow R_Y', GroupId: 'ParamGroupBrows' },
+  ],
+  ParameterGroups: [
+    { Id: 'ParamGroupFace', Name: 'Face' },
+    { Id: 'ParamGroupEyes', Name: 'Eyes' },
+    { Id: 'ParamGroupBrows', Name: 'Eyebrows' },
+  ],
+};
+
+test('paramCatalog: groups carry their display name and members', () => {
+  const cat = paramCatalog(PARAM_CDI3);
+  assert.equal(cat.parameters.length, 9);
+  assert.deepEqual(cat.groups.map((g) => g.name), ['Face', 'Eyes', 'Eyebrows']);
+  assert.equal(cat.byId.get('ParamCheek').name, 'Blush');
+  assert.equal(cat.byId.get('ParamFaceInkOn').group, 'Face');
+  assert.deepEqual(paramCatalog(null).parameters, []);
+});
+
+test('describeParams: one line per group, human names in brackets', () => {
+  const cat = paramCatalog(PARAM_CDI3);
+  const text = describeParams(cat);
+  assert.match(text, /^Face: ParamAngleX \(Angle_X\), ParamCheek \(Blush\), ParamFaceInkOn \(Face Ink_Display\)$/m);
+  assert.match(text, /^Eyes: ParamEyeLOpen \(Eye L_Open\)/m);
+  const only = describeParams(cat, { groups: ['eyes'] });
+  assert.equal(only.startsWith('Eyes:'), true);
+  assert.equal(only.includes('Face:'), false);
+});
+
+test('mirrorId: swaps a side letter, leaves words alone', () => {
+  assert.equal(mirrorId('ParamEyeLOpen'), 'ParamEyeROpen');
+  assert.equal(mirrorId('ParamBrowRY'), 'ParamBrowLY');
+  assert.equal(mirrorId('Param_arm_L1'), 'Param_arm_R1');
+  assert.equal(mirrorId('ParamLeftShoulderUp'), null);
+  assert.equal(mirrorId('ParamCheek'), null);
+});
+
+function composeContext() {
+  const catalog = expressionCatalog({
+    model3: { FileReferences: { Expressions: [{ Name: 'blush', File: 'b.exp3.json' }] } },
+    cdi3: PARAM_CDI3,
+    files: { 'b.exp3.json': { Parameters: [{ Id: 'ParamCheek', Value: 1, Blend: 'Add' }] } },
+  });
+  return { expressions: catalog, params: paramCatalog(PARAM_CDI3) };
+}
+
+test('composeStance: tweak overwrites the base, and mirror fills the other side', () => {
+  const result = composeStance(
+    { base: 'blush', tweak: { ParamEyeLSmile: 0.6 } },
+    composeContext(),
+  );
+  assert.deepEqual(result.stance.params, {
+    ParamCheek: { v: 1 },
+    ParamEyeLSmile: { v: 0.6 },
+    ParamEyeRSmile: { v: 0.6 },
+  });
+  assert.equal(result.stance.name, 'blush');
+  assert.deepEqual(result.notes, ['ParamEyeLSmile mirrored to ParamEyeRSmile']);
+});
+
+test('composeStance: a tweak on the base parameter replaces it, not adds to it', () => {
+  const result = composeStance(
+    { base: 'blush', tweak: { ParamCheek: 0.4 } },
+    composeContext(),
+  );
+  assert.deepEqual(result.stance.params.ParamCheek, { v: 0.4 });
+});
+
+test('composeStance: unknown parameters and unknown bases are reported, not guessed', () => {
+  const result = composeStance(
+    { base: 'nope', tweak: { ParamNotOnThisModel: 1, ParamCheek: 0.5 } },
+    composeContext(),
+  );
+  assert.deepEqual(result.stance.params, { ParamCheek: { v: 0.5 } });
+  assert.deepEqual(result.notes, ['unknown base "nope"', 'unknown parameter ParamNotOnThisModel']);
+});
+
+test('composeStance: a switch parameter is rounded to 0 or 1', () => {
+  const result = composeStance({ tweak: { ParamFaceInkOn: 0.7 } }, composeContext());
+  assert.deepEqual(result.stance.params.ParamFaceInkOn, { v: 1 });
+  assert.deepEqual(result.notes, ['ParamFaceInkOn is a switch, 0.7 -> 1']);
+});
+
+test('composeStance: mirror can be turned off, and works without a parameter catalog', () => {
+  const off = composeStance(
+    { tweak: { ParamEyeLSmile: 1 } },
+    { ...composeContext(), mirror: false },
+  );
+  assert.deepEqual(Object.keys(off.stance.params), ['ParamEyeLSmile']);
+
+  const noCatalog = composeStance({ tweak: { Anything: 1 } }, { expressions: [] });
+  assert.deepEqual(noCatalog.stance.params, { Anything: { v: 1 } });
+});
+
+test('composeStance: nothing usable means null', () => {
+  const result = composeStance({ tweak: {} }, composeContext());
+  assert.equal(result.stance, null);
+});
+
+test('composeStance: mirroring overwrites the base side, so a tweak never leaves the face crooked', () => {
+  const catalog = expressionCatalog({
+    model3: { FileReferences: { Expressions: [{ Name: 'sad', File: 's.exp3.json' }] } },
+    cdi3: PARAM_CDI3,
+    files: {
+      's.exp3.json': {
+        Parameters: [
+          { Id: 'ParamBrowLY', Value: -1, Blend: 'Add' },
+          { Id: 'ParamBrowRY', Value: -1, Blend: 'Add' },
+        ],
+      },
+    },
+  });
+  const params = paramCatalog(PARAM_CDI3);
+  const result = composeStance({ base: 'sad', tweak: { ParamBrowLY: -0.4 } }, { expressions: catalog, params });
+  assert.equal(result.stance.params.ParamBrowLY.v, -0.4);
+  assert.equal(result.stance.params.ParamBrowRY.v, -0.4, 'base value replaced, not kept');
+  assert.deepEqual(result.notes, ['ParamBrowLY mirrored to ParamBrowRY']);
+});
+
+test('composeStance: setting both sides explicitly wins over mirroring', () => {
+  const result = composeStance(
+    { tweak: { ParamEyeLSmile: 1, ParamEyeRSmile: 0.2 } },
+    composeContext(),
+  );
+  assert.equal(result.stance.params.ParamEyeLSmile.v, 1);
+  assert.equal(result.stance.params.ParamEyeRSmile.v, 0.2);
+  assert.deepEqual(result.notes, []);
 });

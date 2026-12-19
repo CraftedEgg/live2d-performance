@@ -1,4 +1,4 @@
 export { PerformanceStage, createCubismSink, createCubismStanceSink, createCubismWebSink, createCubismWebStanceSink, sampleNative, } from './stage.js';
-export { StanceStage, expressionCatalog, expressionToStance, parseStance } from './stance.js';
+export { StanceStage, composeStance, describeCatalog, describeParams, expressionCatalog, expressionToStance, mirrorId, paramCatalog, parseStance, } from './stance.js';
 export type { AliasEntry, AliasMap, CleanTracks, CubismModelFullLike, CubismModelLike, CubismWebIdLike, CubismWebModelFullLike, CubismWebModelLike, NativeKey, PerformanceStageOptions, StageBeatInput, StageMessageInput, } from './stage.js';
-export type { CatalogInput, ExpressionEntry, ExpressionParam, Stance, StanceBlend, StanceInit, StanceParamValue, StanceSink, StanceStageOptions, } from './stance.js';
+export type { CatalogInput, ComposeContext, ComposeInput, ComposeResult, ExpressionEntry, ExpressionParam, ParamCatalog, ParameterGroupInfo, ParameterInfo, Stance, StanceBlend, StanceInit, StanceParamValue, StanceSink, StanceStageOptions, } from './stance.js';

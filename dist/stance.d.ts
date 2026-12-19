@@ -122,3 +122,65 @@ export declare function expressionCatalog({ model3, cdi3, files }: CatalogInput)
 export declare function describeCatalog(catalog: ExpressionEntry[]): string;
 /** 把一个表情变成一段状态；intensity 缩放 add/multiply 的幅度。 */
 export declare function expressionToStance(entry: ExpressionEntry, intensity?: number): Stance | null;
+/** 一个可选参数。 */
+export interface ParameterInfo {
+    id: string;
+    /** cdi3.json 的显示名，通常是人话。 */
+    name: string;
+    /** 组 id，例如 ParamGroupFace。 */
+    groupId: string;
+    /** 组显示名，例如 Face。 */
+    group: string;
+}
+export interface ParameterGroupInfo {
+    id: string;
+    name: string;
+    ids: string[];
+}
+/** 一个模型的全部可选参数，按组排好。 */
+export interface ParamCatalog {
+    parameters: ParameterInfo[];
+    groups: ParameterGroupInfo[];
+    byId: Map<string, ParameterInfo>;
+}
+/** 从 cdi3.json 读参数清单（组名优先用 ParameterGroups 里的显示名）。 */
+export declare function paramCatalog(cdi3: unknown): ParamCatalog;
+/**
+ * 参数清单写成人话，按组一行，直接进提示词。
+ * `groups` 可以只给表情相关的几组，省 token。
+ */
+export declare function describeParams(catalog: ParamCatalog, { groups }?: {
+    groups?: string[] | null;
+}): string;
+/** 左右对称参数的另一侧；找不到返回 null。 */
+export declare function mirrorId(id: string): string | null;
+export interface ComposeInput {
+    /** 基座表情的 id（expressionCatalog 里的那条）。可以不给。 */
+    base?: string | null;
+    /** 在基座上调的参数。数字就是 add 偏移。 */
+    tweak?: Record<string, number | StanceParamValue> | null;
+    /** 基座的强度，0..1。 */
+    intensity?: number;
+    in?: number;
+    out?: number;
+    name?: string | null;
+}
+export interface ComposeContext {
+    expressions: ExpressionEntry[];
+    /** 有它才能查参数是否存在、哪些是开关、怎么镜像。 */
+    params?: ParamCatalog | null;
+    /** 左右参数自动补齐，默认开。 */
+    mirror?: boolean;
+}
+export interface ComposeResult {
+    stance: Stance | null;
+    /** 为什么和输入不一样：未知参数、被取整的开关、自动补的镜像。 */
+    notes: string[];
+}
+/**
+ * 基座 + 调制 → 一段状态。
+ *
+ * 同一个参数被 tweak 覆盖（不是叠加）：模型说「眼睛再闭一点」就是设成新值。
+ * blend 不同的两条都保留，因为它们写的是不同的东西。
+ */
+export declare function composeStance(input: ComposeInput, context: ComposeContext): ComposeResult;

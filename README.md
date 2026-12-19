@@ -210,6 +210,40 @@ editor filler — every parameter at `add 0` — and drops out of the catalog). 
 `03 脸黑` on a live page moves `PARAM_EXP3` from 0 to 1 and the face visibly darkens; switching
 to `04 脸红` fades the first one out and the second one in.
 
+### Designing a face the model does not have
+
+A model's own expressions are just a few points in its parameter space. To let the model design
+something new, the reliable form is **base + tweak**, not "write twenty parameters and hope":
+pick the expression that is already closest, then adjust two or three parameters.
+
+```js
+const params = paramCatalog(cdi3);   // every parameter, grouped, with its human name
+describeParams(params, { groups: ['Face', 'Eyes', 'Eyebrows', 'Mouth'] });
+// Face: ParamAngleX (Angle_X), ParamCheek (Blush), ParamFaceInkOn (Face Ink_Display)
+// Eyes: ParamEyeLOpen (Eye L_Open), ParamEyeLSmile (Eye L_Smile), ParamEyeROpen (Eye R_Open), …
+// Eyebrows: ParamBrowLY (Eyebrow L_Y), ParamBrowLAngle (Eyebrow L_Angle), …
+
+const { stance, notes } = composeStance(
+  { base: '04 脸红', tweak: { ParamEyeLSmile: 0.6, ParamBrowLY: -0.3 } },
+  { expressions: catalog, params },
+);
+// stance: blush, plus a squint and lowered brows
+// notes:  ['ParamEyeLSmile mirrored to ParamEyeRSmile', 'ParamBrowLY mirrored to ParamBrowRY']
+```
+
+What `composeStance` enforces, because each of these went wrong in testing:
+
+- the base must exist — an unknown base is reported, and the tweak still applies on its own
+- a tweak on a base parameter **replaces** it; it is not added on top
+- unknown parameters are dropped and listed in `notes`
+- switch parameters (`…On`, `…Display`, `…Effect`) are rounded to 0 or 1 — a half-open switch
+  looks like a rendering bug
+- the other side of a left/right pair is filled automatically unless you set it yourself
+
+What it cannot do: add geometry. A tear on the cheek, a new pair of eyes, a scar — that is art,
+not a parameter. Colour and brightness are the exception: if the model exposes colour
+parameters (`Blush`, `ParamAllColor*`, `Paramcol_*`), they are driven exactly like any other.
+
 ## Cache
 
 ```js

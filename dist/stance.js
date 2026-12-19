@@ -329,3 +329,157 @@ export function expressionToStance(entry, intensity = 1) {
         name: entry.id,
     };
 }
+/** 从 cdi3.json 读参数清单（组名优先用 ParameterGroups 里的显示名）。 */
+export function paramCatalog(cdi3) {
+    const groupNames = new Map();
+    if (cdi3 !== null && typeof cdi3 === 'object') {
+        const declared = cdi3.ParameterGroups;
+        if (Array.isArray(declared)) {
+            for (const raw of declared) {
+                if (raw === null || typeof raw !== 'object')
+                    continue;
+                const entry = raw;
+                const id = entry.Id;
+                const name = entry.Name;
+                if (typeof id === 'string' && typeof name === 'string')
+                    groupNames.set(id, name);
+            }
+        }
+    }
+    const parameters = [];
+    const groups = [];
+    const byGroup = new Map();
+    const list = cdi3 !== null && typeof cdi3 === 'object' ? cdi3.Parameters : null;
+    if (!Array.isArray(list))
+        return { parameters, groups, byId: new Map() };
+    for (const raw of list) {
+        if (raw === null || typeof raw !== 'object')
+            continue;
+        const entry = raw;
+        const id = entry.Id;
+        if (typeof id !== 'string' || id.length === 0)
+            continue;
+        const groupId = typeof entry.GroupId === 'string' && entry.GroupId.length > 0 ? entry.GroupId : '';
+        const name = typeof entry.Name === 'string' && entry.Name.length > 0 ? entry.Name : id;
+        const group = groupId === '' ? 'Other' : (groupNames.get(groupId) ?? groupId);
+        const info = { id, name, groupId, group };
+        parameters.push(info);
+        let bucket = byGroup.get(groupId);
+        if (bucket === undefined) {
+            bucket = { id: groupId, name: group, ids: [] };
+            byGroup.set(groupId, bucket);
+            groups.push(bucket);
+        }
+        bucket.ids.push(id);
+    }
+    const byId = new Map(parameters.map((p) => [p.id, p]));
+    return { parameters, groups, byId };
+}
+/**
+ * 参数清单写成人话，按组一行，直接进提示词。
+ * `groups` 可以只给表情相关的几组，省 token。
+ */
+export function describeParams(catalog, { groups = null } = {}) {
+    const wanted = groups === null ? null : new Set(groups.map((g) => g.toLowerCase()));
+    const lines = [];
+    for (const group of catalog.groups) {
+        if (wanted !== null && !wanted.has(group.id.toLowerCase()) && !wanted.has(group.name.toLowerCase())) {
+            continue;
+        }
+        const parts = group.ids.map((id) => {
+            const info = catalog.byId.get(id);
+            return info === undefined ? id : `${id} (${info.name})`;
+        });
+        lines.push(`${group.name}: ${parts.join(', ')}`);
+    }
+    return lines.join('\n');
+}
+/** 开关型参数（0/1），例如 FaceInkOn、Eyes_Effect。 */
+function looksSwitch(info) {
+    return /On$|Display|Effect|Toggle/i.test(`${info.id} ${info.name}`);
+}
+/** 左右对称参数的另一侧；找不到返回 null。 */
+export function mirrorId(id) {
+    const toRight = id.replace(/([A-Za-z_])L([A-Z0-9_])/, '$1R$2');
+    if (toRight !== id)
+        return toRight;
+    const toLeft = id.replace(/([A-Za-z_])R([A-Z0-9_])/, '$1L$2');
+    if (toLeft !== id)
+        return toLeft;
+    return null;
+}
+/**
+ * 基座 + 调制 → 一段状态。
+ *
+ * 同一个参数被 tweak 覆盖（不是叠加）：模型说「眼睛再闭一点」就是设成新值。
+ * blend 不同的两条都保留，因为它们写的是不同的东西。
+ */
+export function composeStance(input, context) {
+    const notes = [];
+    const params = {};
+    let name = input.name ?? null;
+    const baseId = input.base ?? null;
+    if (baseId !== null && baseId !== undefined && baseId !== '') {
+        const entry = context.expressions.find((e) => e.id === baseId || e.name === baseId);
+        if (entry === undefined) {
+            notes.push(`unknown base "${baseId}"`);
+        }
+        else {
+            const base = expressionToStance(entry, input.intensity ?? 1);
+            if (base !== null) {
+                Object.assign(params, base.params);
+                if (name === null)
+                    name = base.name;
+            }
+        }
+    }
+    const tweak = parseStance({ params: input.tweak ?? {} });
+    const explicit = new Set();
+    if (tweak !== null) {
+        for (const [id, value] of Object.entries(tweak.params)) {
+            const info = context.params?.byId.get(id);
+            if (context.params !== undefined && context.params !== null && info === undefined) {
+                notes.push(`unknown parameter ${id}`);
+                continue;
+            }
+            explicit.add(id);
+            if (info !== undefined && looksSwitch(info) && value.v !== 0 && value.v !== 1) {
+                const rounded = value.v > 0.5 ? 1 : 0;
+                notes.push(`${id} is a switch, ${value.v} -> ${rounded}`);
+                params[id] = { v: rounded };
+                continue;
+            }
+            params[id] = value;
+        }
+    }
+    if (context.mirror !== false && context.params !== undefined && context.params !== null) {
+        // 只镜像「这次显式改过」的参数。基座自带的左右对本来就是美术配好的，
+        // 但如果基座给了右眉 -1、这次只把左眉改成 -0.4，右边必须跟着改，
+        // 否则脸是歪的——所以要覆盖基座留下的那一侧。
+        for (const id of explicit) {
+            const other = mirrorId(id);
+            if (other === null || explicit.has(other))
+                continue;
+            if (!context.params.byId.has(other))
+                continue;
+            const value = params[id];
+            if (value === undefined)
+                continue;
+            params[other] = { ...value };
+            notes.push(`${id} mirrored to ${other}`);
+        }
+    }
+    if (Object.keys(params).length === 0)
+        return { stance: null, notes };
+    const inMs = input.in ?? stanceDefaultInMs;
+    const outMs = input.out ?? stanceDefaultOutMs;
+    return {
+        stance: {
+            params,
+            in: Number.isFinite(inMs) && inMs >= 0 ? inMs : stanceDefaultInMs,
+            out: Number.isFinite(outMs) && outMs >= 0 ? outMs : stanceDefaultOutMs,
+            name,
+        },
+        notes,
+    };
+}

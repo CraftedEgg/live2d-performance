@@ -8,7 +8,17 @@ export {
   createCubismWebStanceSink,
   sampleNative,
 } from './stage.js';
-export { StanceStage, expressionCatalog, expressionToStance, parseStance } from './stance.js';
+export {
+  StanceStage,
+  composeStance,
+  describeCatalog,
+  describeParams,
+  expressionCatalog,
+  expressionToStance,
+  mirrorId,
+  paramCatalog,
+  parseStance,
+} from './stance.js';
 export type {
   AliasEntry,
   AliasMap,
@@ -25,8 +35,14 @@ export type {
 } from './stage.js';
 export type {
   CatalogInput,
+  ComposeContext,
+  ComposeInput,
+  ComposeResult,
   ExpressionEntry,
   ExpressionParam,
+  ParamCatalog,
+  ParameterGroupInfo,
+  ParameterInfo,
   Stance,
   StanceBlend,
   StanceInit,

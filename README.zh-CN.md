@@ -199,6 +199,38 @@ stance 层是可选的：只有动作层也能用；`StanceStage` 接受任何�
 `add 0`——会被自动丢掉）。在运行中的页面上切到「03 脸黑」，`PARAM_EXP3` 从 0 变成 1，脸
 确实变暗；再切「04 脸红」，前一个淡出、后一个淡入。
 
+### 设计一个模型里没有的表情
+
+模型自带的几个表情只是它参数空间里的几个点。想让模型设计新表情，稳的形态是
+**基座 + 调制**，不是「从零写二十个参数然后祈祷」：挑一个已经最接近的表情，再调两三个
+参数。
+
+```js
+const params = paramCatalog(cdi3);   // 全部参数，按组、带人话名
+describeParams(params, { groups: ['Face', 'Eyes', 'Eyebrows', 'Mouth'] });
+// Face: ParamAngleX (Angle_X), ParamCheek (Blush), ParamFaceInkOn (Face Ink_Display)
+// Eyes: ParamEyeLOpen (Eye L_Open), ParamEyeLSmile (Eye L_Smile), ParamEyeROpen (Eye R_Open), …
+// Eyebrows: ParamBrowLY (Eyebrow L_Y), ParamBrowLAngle (Eyebrow L_Angle), …
+
+const { stance, notes } = composeStance(
+  { base: '04 脸红', tweak: { ParamEyeLSmile: 0.6, ParamBrowLY: -0.3 } },
+  { expressions: catalog, params },
+);
+// stance: 脸红 + 眯眼 + 压眉
+// notes:  ['ParamEyeLSmile mirrored to ParamEyeRSmile', 'ParamBrowLY mirrored to ParamBrowRY']
+```
+
+`composeStance` 会强制下面几条（每一条都是实测里真的出过问题的）：
+
+- 基座必须存在；不存在的基座会记进 `notes`，而调制部分照常生效
+- 调制同一个参数是**替换**，不是叠加
+- 未知参数丢掉并记进 `notes`
+- 开关参数（`…On`、`…Display`、`…Effect`）取整到 0/1——半开状态看着像渲染 bug
+- 左右对称参数的另一侧自动补齐，除非你自己也写了
+
+它做不到的是**加图形**：脸颊上多一条泪痕、换一双眼睛、一道疤，那是美术，不是参数。
+颜色和明暗是例外：模型如果有颜色参数（`Blush`、`ParamAllColor*`、`Paramcol_*`），照样能驱动。
+
 ## 缓存
 
 ```js
